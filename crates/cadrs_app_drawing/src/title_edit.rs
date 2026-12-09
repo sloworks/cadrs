@@ -101,6 +101,12 @@ pub struct SheetEdit {
     bar: Option<EditTool>,
 }
 
+/// A menu or dialog is open: the sheet takes no input.
+type Blockers = Or<(
+    With<cadrs_ui::menu::MenuDismissLayer>,
+    With<cadrs_ui::DialogRoot>,
+)>;
+
 /// The edit bar.
 #[derive(Component)]
 struct EditBar;
@@ -268,13 +274,7 @@ fn edit_pointer(
     rect: Res<ViewportRect>,
     hover_map: Res<HoverMap>,
     q_area: Query<Entity, With<ViewportArea>>,
-    q_blockers: Query<
-        (),
-        Or<(
-            With<cadrs_ui::menu::MenuDismissLayer>,
-            With<cadrs_ui::DialogRoot>,
-        )>,
-    >,
+    q_blockers: Query<(), Blockers>,
     (keys, time): (Res<ButtonInput<KeyCode>>, Res<Time<Real>>),
     mut dui: ResMut<DrawingUi>,
     mut e: ResMut<SheetEdit>,
@@ -466,13 +466,7 @@ fn edit_keys(
     keys: Res<ButtonInput<KeyCode>>,
     focus: Res<InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
-    q_blockers: Query<
-        (),
-        Or<(
-            With<cadrs_ui::menu::MenuDismissLayer>,
-            With<cadrs_ui::DialogRoot>,
-        )>,
-    >,
+    q_blockers: Query<(), Blockers>,
     dui: Res<DrawingUi>,
     mut e: ResMut<SheetEdit>,
     mut commands: Commands,
