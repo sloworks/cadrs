@@ -1375,7 +1375,7 @@ fn mcp_port(r: &mut ChildSpawner, t: &Theme, port: String) {
     ));
 }
 
-/// The export folder's field, with Browse… beside it.
+/// The export folder's field, with … (Browse) beside it.
 fn export_folder(folder: String) -> Control {
     Control::Custom(Box::new(move |r: &mut ChildSpawner, t: &Theme| {
         r.spawn(
@@ -1387,7 +1387,7 @@ fn export_folder(folder: String) -> Control {
         );
         r.spawn((
             Button::new("pref-export-folder-browse")
-                .label(tr("common-browse"))
+                .label("…")
                 .outline()
                 .tooltip(tr("preferences-export-folder-browse"))
                 .build(t),
