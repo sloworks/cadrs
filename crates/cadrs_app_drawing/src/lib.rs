@@ -33,6 +33,7 @@
 
 mod annotations;
 mod area;
+mod auto_export;
 mod bom_tools;
 mod create_dialog;
 mod dim_palette;
@@ -167,6 +168,7 @@ impl Plugin for DrawingPlugin {
                 symbol_cards::SymbolCardsPlugin,
                 flat_views::FlatViewsPlugin,
                 title_edit::TitleEditPlugin,
+                auto_export::AutoExportPlugin,
             ));
     }
 }
