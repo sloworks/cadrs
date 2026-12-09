@@ -206,6 +206,9 @@ preferences-export-pdf-sheet = PDF sheet
 preferences-export-dxf-sheet = DXF sheet
 preferences-export-sheet-placeholder = Sheet name
 preferences-export-sheets-note = The name of the drawing sheet exported in each format. Leave one empty to skip that format.
+preferences-export-folder-browse = Choose the export folder
+auto-export-done = Exported { $count } drawing files to { $folder }
+auto-export-failed = Automatic drawing export failed: { $error }
 preferences-collab-about = Sharing documents, peer to peer.
 preferences-assistants-about = Letting AI assistants on this computer work in cadrs.
 # Feature flags: experimental work, built and shipped, off unless the user turns them on.

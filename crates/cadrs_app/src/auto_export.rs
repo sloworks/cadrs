@@ -1,5 +1,6 @@
 //! The automatic exports' settings in the app ([`cadrs_core::auto_export`]): read from the
-//! store root at start, set in Preferences › Exports and kept at once.
+//! store root at start, set in Preferences › Exports and kept at once. The Drawing area
+//! (`cadrs_app_drawing::auto_export`) does the exports.
 
 use bevy::prelude::*;
 use cadrs_core::auto_export::AutoExport;

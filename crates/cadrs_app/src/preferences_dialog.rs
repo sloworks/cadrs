@@ -59,6 +59,7 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 follow_texts,
+                on_export_folder_picked,
                 follow_compute_status.run_if(any_with_component::<PrefsDialog>),
             ),
         );
@@ -1045,12 +1046,8 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                     Row::new(
                         "pref-export-folder",
                         tr("preferences-export-folder"),
-                        "export folder directory path",
-                        field(
-                            "pref-export-folder",
-                            e.folder.clone(),
-                            "preferences-export-folder-placeholder",
-                        ),
+                        "export folder directory path browse",
+                        export_folder(e.folder.clone()),
                     ),
                     Row::new(
                         "pref-export-pdf-sheet",
@@ -1376,6 +1373,72 @@ fn mcp_port(r: &mut ChildSpawner, t: &Theme, port: String) {
             });
         }),
     ));
+}
+
+/// The export folder's field, with Browse… beside it.
+fn export_folder(folder: String) -> Control {
+    Control::Custom(Box::new(move |r: &mut ChildSpawner, t: &Theme| {
+        r.spawn(
+            TextInput::new("pref-export-folder")
+                .placeholder(tr("preferences-export-folder-placeholder"))
+                .value(folder)
+                .width(Val::Px(300.0))
+                .build(t),
+        );
+        r.spawn((
+            Button::new("pref-export-folder-browse")
+                .label(tr("common-browse"))
+                .outline()
+                .tooltip(tr("preferences-export-folder-browse"))
+                .build(t),
+            observe(|_: On<Activate>, mut commands: Commands| {
+                commands.queue(browse_export_folder);
+            }),
+        ));
+    }))
+}
+
+/// Browse… for the export folder: the folder picker, starting at the folder typed.
+fn browse_export_folder(world: &mut World) {
+    let typed = world
+        .query::<&PrefsDialog>()
+        .iter(world)
+        .next()
+        .map(|s| s.exports.folder.trim().to_string())
+        .unwrap_or_default();
+    let dir = std::path::PathBuf::from(&typed);
+    let dir = if !typed.is_empty() && cadrs_fs::is_dir(&dir) {
+        dir
+    } else {
+        crate::export_dir(world)
+            .or_else(cadrs_ui::file_picker::home_dir)
+            .unwrap_or_default()
+    };
+    let theme = world.resource::<Theme>().clone();
+    let mut commands = world.commands();
+    cadrs_ui::file_picker::open_folder_picker(
+        &mut commands,
+        &theme,
+        "folder-picker",
+        &tr("common-choose-folder"),
+        "pref-export-folder",
+        dir,
+    );
+    world.flush();
+}
+
+/// A folder chosen with Browse… goes into the export folder's field (which the draft follows).
+fn on_export_folder_picked(mut msgs: MessageReader<cadrs_ui::FilePicked>, mut commands: Commands) {
+    for m in msgs.read() {
+        if m.tag != "pref-export-folder" {
+            continue;
+        }
+        let path = m.path.display().to_string();
+        commands.queue(move |w: &mut World| {
+            cadrs_ui::input::set_field_text(w, "pref-export-folder-field", &path);
+            edit(w, |s| s.exports.folder = path);
+        });
+    }
 }
 
 fn scheme_label(c: ColorScheme) -> String {
@@ -2822,6 +2885,7 @@ mod tests {
             "pref-export-folder",
             "pref-export-pdf-sheet",
             "pref-export-dxf-sheet",
+            "pref-export-folder-browse",
         ] {
             assert!(named::<Node>(&mut world, name).is_some(), "{name}");
         }
