@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::graphics::{Align, GText, Graphics, Weight};
 use crate::rich::{RefProp, ReferenceProperties};
+use crate::sheet_sketch::ItemId;
 use crate::standard::{Projection, Rect, Scale, SheetSize};
 use crate::template::DrawingUnits;
 use crate::title_layout::{BlockItem, BlockKind, BlockText, LineWeight, fitted_height};
@@ -785,8 +786,15 @@ pub fn builtin_layout(w: f64, h: f64, p: &TitleProps, units: DrawingUnits) -> Ve
     value(&mut out, c2, csh, 0.0, 1.0, 2.5, &field(TitleField::Scale));
     caption(&mut out, csh, 1.0, Caption::Sheet);
     value(&mut out, csh, 1.0, 0.0, 1.0, 2.5, &field(TitleField::Sheet));
+    // Fixed ids, so Edit sheet can select and drag an item before the block is the drawing's own.
+    for (k, it) in out.iter_mut().enumerate() {
+        it.id = ItemId::from_u128(BUILTIN_IDS + k as u128);
+    }
     out
 }
+
+/// The built-in block's first item id.
+const BUILTIN_IDS: u128 = 0x7469_746c_6500_0000_0000_0000_0000_0000;
 
 /// The projection symbol (ISO 5456-2 / ASME Y14.3): a truncated cone's side view (a
 /// trapezoid, large end left) and its end view (two concentric circles). Third angle puts the
@@ -1086,6 +1094,14 @@ mod tests {
             })
             .collect();
         assert!(texts.contains(&"{Drawing number}") && texts.contains(&"DWG. NO."));
+        // The same ids every time, so an item picked in one frame is found in the next.
+        let again = layout(
+            &TitleProps::default(),
+            inner,
+            SheetSize::IsoA4,
+            DrawingUnits::Millimeter,
+        );
+        assert!(start.iter().zip(&again).all(|(a, b)| a.id == b.id));
     }
 
     #[test]

@@ -33,6 +33,14 @@ Scenario(
         WaitFor("sheet-edit-bar"),
         ExpectValue("title-block-shows {Drawing number}", 1),
         Screenshot("02-edit-sheet"),
+        // The built-in block's lines can be picked straight away: the left edge deleted, undone.
+        Click(world(110, 30)),
+        Key("Delete"),
+        ExpectValue("title-block-own", 1),
+        ExpectValue("title-block-lines", 18),
+        Key("Ctrl+Z"),
+        ExpectValue("title-block-own", 0),
+        ExpectValue("title-block-lines", 19),
         // A line: the block becomes the drawing's own.
         Click(ui("sheet-edit-line")),
         ClickWorld(90, 12),
