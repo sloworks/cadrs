@@ -10,7 +10,7 @@
 //!   Ends snap to the block's line ends and circles' centres and quadrants, and horizontal or
 //!   vertical within 3°.
 //! - **Circle**: click the centre, then a point on the circle; snaps like a line's ends.
-//! - **Construction line**: drawn like a line; it shows, prints and exports dashed and thin.
+//! - **Construction line**: drawn like a line; it shows, prints and exports as a thin dash-dot line.
 //! - **Text**: a click places a text and opens its dialog: its text, **Insert property**, height,
 //!   bold and alignment. A double-click on a text opens it again.
 //! - **Select**: a click selects an item (Ctrl adds), dragging moves the selection, a selected

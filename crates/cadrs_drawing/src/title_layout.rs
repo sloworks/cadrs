@@ -1,6 +1,6 @@
 //! A title block of the drawing's own: lines, circles, texts and the projection symbol that
 //! "Edit sheet" places, drawn in place of the built-in block on every sheet. Construction lines
-//! are drawn dashed and thin.
+//! are drawn as thin dash-dot lines.
 //!
 //! Points are millimetres from the frame's inner bottom-right corner, so the block stays in the
 //! corner when a sheet changes size. A text reads properties in braces like a title block cell
@@ -26,7 +26,7 @@ pub enum BlockKind {
         b: P2,
         #[serde(default)]
         weight: LineWeight,
-        /// Drawn dashed and thin.
+        /// Drawn as a thin dash-dot line.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         construction: bool,
     },

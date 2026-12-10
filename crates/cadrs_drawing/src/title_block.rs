@@ -535,9 +535,6 @@ pub fn block_rect(props: &TitleProps, inner: Rect, sheet: SheetSize) -> Rect {
     }
 }
 
-/// A construction line's dash and gap on paper (mm).
-const CONSTRUCTION_DASH: [f64; 2] = [3.0, 1.5];
-
 /// Draws `items` with their origin at `origin` (sheet mm).
 pub fn draw_layout(
     g: &mut Graphics,
@@ -566,7 +563,7 @@ pub fn draw_layout(
                 construction: true,
                 ..
             } => {
-                for d in crate::view::dashes(&[at(*a), at(*b)], &CONSTRUCTION_DASH) {
+                for d in crate::view::dashes(&[at(*a), at(*b)], &crate::annotation::CHAIN) {
                     for w in d.windows(2) {
                         g.line(w[0], w[1], Weight::Center);
                     }
@@ -1039,7 +1036,7 @@ mod tests {
             assert!(known, "{n}");
         }
         // A block of its own from the frame's corner: a line, a circle, a text, the symbol and
-        // a construction line, drawn dashed.
+        // a construction line, drawn dash-dot.
         let mut t = BlockText::new([-40.0, 10.0], 3.0, "{Customer}: {Drawing number}");
         t.align = Align::CenterLeft;
         p.layout = Some(vec![
