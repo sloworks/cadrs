@@ -1418,13 +1418,20 @@ fn export_name(name: String, properties: Vec<String>) -> Control {
                 .width(Val::Px(300.0))
                 .build(t),
         );
-        let mut s = Select::new("pref-export-name-property")
-            .width(Val::Px(180.0))
-            .option(tr("preferences-export-name-add"), true);
+        let mut s = Select::new("pref-export-name-property").option("+", true);
         for p in &properties {
             s = s.option(p.clone(), true);
         }
-        r.spawn(s.selected(0).build(t));
+        // (A select grows to fill its row: the box keeps it to a button's width.)
+        r.spawn(Node {
+            width: Val::Px(44.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child((
+            s.selected(0).build(t),
+            cadrs_ui::Tooltip::new(tr("preferences-export-name-add")),
+        ));
     }))
 }
 
