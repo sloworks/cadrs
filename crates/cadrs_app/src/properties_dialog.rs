@@ -129,7 +129,10 @@ fn attach_value_lists(world: &mut World) {
     for (field, history, values) in lists {
         if let Some(&e) = named.get(&format!("{field}-field")) {
             world.entity_mut(e).insert((
-                ValueList::new(values).under(1).named(field),
+                ValueList::new(values)
+                    .under(1)
+                    .min_width(FIELD_W)
+                    .named(field),
                 RememberAs(history),
             ));
         }
