@@ -557,7 +557,15 @@ pub fn draw_layout(
     let at = |p: [f64; 2]| [origin[0] + p[0], origin[1] + p[1]];
     for it in items {
         match &it.kind {
-            BlockKind::Line { a, b, weight } => g.line(at(*a), at(*b), weight.weight()),
+            BlockKind::Line {
+                construction: true, ..
+            } => {}
+            BlockKind::Line { a, b, weight, .. } => g.line(at(*a), at(*b), weight.weight()),
+            BlockKind::Circle {
+                center,
+                radius,
+                weight,
+            } => g.circle(at(*center), *radius, weight.weight()),
             BlockKind::Text(t) => {
                 let s = if raw {
                     t.text.clone()
@@ -1018,7 +1026,8 @@ mod tests {
             let known = property(n, &c).is_some() || TitleField::ALL.iter().any(|f| f.key() == n);
             assert!(known, "{n}");
         }
-        // A block of its own: a line and two texts from the frame's corner.
+        // A block of its own from the frame's corner: a line, a circle, a text, the symbol and
+        // a construction line that is not drawn.
         let mut t = BlockText::new([-40.0, 10.0], 3.0, "{Customer}: {Drawing number}");
         t.align = Align::CenterLeft;
         p.layout = Some(vec![
@@ -1028,16 +1037,20 @@ mod tests {
                 at: [-50.0, 5.0],
                 size: 4.0,
             }),
+            BlockItem::circle([-20.0, 10.0], 3.0, LineWeight::Thin),
+            BlockItem::construction_line([-150.0, 0.0], [-150.0, 30.0]),
         ]);
         let inner = Rect::new(10.0, 10.0, 200.0, 140.0);
         let rect = placement(inner, SheetSize::IsoA4);
         let mut g = Graphics::default();
         draw(&mut g, rect, &ctx(&r, &p), DrawingUnits::Millimeter);
         assert_eq!(g.lines[0].a, [140.0, 10.0]);
+        assert!(g.lines.iter().all(|l| l.a[0] != 50.0));
         assert_eq!(g.texts.len(), 1);
         assert_eq!(g.texts[0].text, "ACME: --");
         assert_eq!(g.texts[0].pos, [160.0, 20.0]);
-        assert_eq!(g.circles.len(), 2);
+        assert_eq!(g.circles.len(), 3);
+        assert_eq!(g.circles[2].center, [180.0, 20.0]);
         let mut raw = Graphics::default();
         draw_with(&mut raw, rect, &ctx(&r, &p), DrawingUnits::Millimeter, true);
         assert_eq!(raw.texts[0].text, "{Customer}: {Drawing number}");
