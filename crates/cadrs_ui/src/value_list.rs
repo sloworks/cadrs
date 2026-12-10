@@ -63,6 +63,8 @@ pub struct ValueList {
     under: usize,
     /// Its nodes' names start with this; the field's name if empty.
     name: String,
+    /// The list's least width (a percentage would be of the window: it is laid out over all).
+    min_width: f32,
     state: State,
     /// The list's node, while it is open.
     node: Option<Entity>,
@@ -88,6 +90,7 @@ impl ValueList {
             values,
             under: 0,
             name: String::new(),
+            min_width: LIST_MIN_WIDTH,
             state: State::default(),
             node: None,
         }
@@ -105,14 +108,21 @@ impl ValueList {
         self
     }
 
+    /// Makes the list at least `px` wide (the field's width, so its edges line up).
+    pub fn min_width(mut self, px: f32) -> Self {
+        self.min_width = px;
+        self
+    }
+
     /// The list is showing.
     pub fn is_open(&self) -> bool {
         self.state.open && !self.state.closing && !self.state.rows.is_empty()
     }
 }
 
-/// The most values a list shows, its row height and its widest.
+/// The most values a list shows, its row height, its narrowest by default and its widest.
 const LIST_MAX: usize = 10;
+const LIST_MIN_WIDTH: f32 = 200.0;
 const LIST_ROW: f32 = 24.0;
 const LIST_MAX_WIDTH: f32 = 480.0;
 
@@ -284,7 +294,10 @@ fn show_lists(
                     under = q_parent.get(under).map_or(under, ChildOf::parent);
                 }
                 let n = commands
-                    .spawn((list_node(&theme, &label, field), ChildOf(under)))
+                    .spawn((
+                        list_node(&theme, &label, field, list.min_width),
+                        ChildOf(under),
+                    ))
                     .id();
                 list.bypass_change_detection().node = Some(n);
                 n
@@ -323,9 +336,9 @@ fn show_lists(
     }
 }
 
-/// A list's node: a popover under its parent (above it when there's no room below), at least as
-/// wide, over the dialogs and not clipped by their scroll areas.
-fn list_node(theme: &Theme, label: &str, field: Entity) -> impl Bundle {
+/// A list's node: a popover under its parent (above it when there's no room below), over the
+/// dialogs and not clipped by their scroll areas.
+fn list_node(theme: &Theme, label: &str, field: Entity, min_width: f32) -> impl Bundle {
     let placement = |side| PopoverPlacement {
         side,
         align: PopoverAlign::Start,
@@ -341,7 +354,7 @@ fn list_node(theme: &Theme, label: &str, field: Entity) -> impl Bundle {
             // scroll area it sits in scrollable; the popover then moves it to its place.
             right: Val::Px(0.0),
             bottom: Val::Px(0.0),
-            min_width: Val::Percent(100.0),
+            min_width: Val::Px(min_width),
             max_width: Val::Px(LIST_MAX_WIDTH),
             flex_direction: FlexDirection::Column,
             padding: UiRect::vertical(Val::Px(4.0)),
