@@ -10,8 +10,7 @@
 //!   Ends snap to the block's line ends and circles' centres and quadrants, and horizontal or
 //!   vertical within 3°.
 //! - **Circle**: click the centre, then a point on the circle; snaps like a line's ends.
-//! - **Construction line**: drawn like a line, dashed; it guides and snaps the other tools but
-//!   is never drawn on the sheet, printed or exported.
+//! - **Construction line**: drawn like a line; it shows, prints and exports dashed and thin.
 //! - **Text**: a click places a text and opens its dialog: its text, **Insert property**, height,
 //!   bold and alignment. A double-click on a text opens it again.
 //! - **Select**: a click selects an item (Ctrl adds), dragging moves the selection, a selected
@@ -703,21 +702,6 @@ fn draw_overlay(
             }
         } else if e.hovered == Some(it.id) {
             outline(&mut g, it, blue());
-        } else if let BlockKind::Line {
-            a,
-            b,
-            construction: true,
-            ..
-        } = it.kind
-        {
-            // The sheet doesn't draw construction lines: only this does.
-            dashed(
-                &mut g,
-                at(a),
-                at(b),
-                px,
-                Color::srgba(0.12, 0.48, 0.88, 0.7),
-            );
         } else if !matches!(it.kind, BlockKind::Line { .. } | BlockKind::Circle { .. }) {
             // Texts and symbols show their boxes, to be found and picked.
             outline(&mut g, it, Color::srgba(0.12, 0.48, 0.88, 0.25));

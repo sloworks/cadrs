@@ -535,6 +535,9 @@ pub fn block_rect(props: &TitleProps, inner: Rect, sheet: SheetSize) -> Rect {
     }
 }
 
+/// A construction line's dash and gap on paper (mm).
+const CONSTRUCTION_DASH: [f64; 2] = [3.0, 1.5];
+
 /// Draws `items` with their origin at `origin` (sheet mm).
 pub fn draw_layout(
     g: &mut Graphics,
@@ -558,8 +561,17 @@ pub fn draw_layout(
     for it in items {
         match &it.kind {
             BlockKind::Line {
-                construction: true, ..
-            } => {}
+                a,
+                b,
+                construction: true,
+                ..
+            } => {
+                for d in crate::view::dashes(&[at(*a), at(*b)], &CONSTRUCTION_DASH) {
+                    for w in d.windows(2) {
+                        g.line(w[0], w[1], Weight::Center);
+                    }
+                }
+            }
             BlockKind::Line { a, b, weight, .. } => g.line(at(*a), at(*b), weight.weight()),
             BlockKind::Circle {
                 center,
@@ -1027,7 +1039,7 @@ mod tests {
             assert!(known, "{n}");
         }
         // A block of its own from the frame's corner: a line, a circle, a text, the symbol and
-        // a construction line that is not drawn.
+        // a construction line, drawn dashed.
         let mut t = BlockText::new([-40.0, 10.0], 3.0, "{Customer}: {Drawing number}");
         t.align = Align::CenterLeft;
         p.layout = Some(vec![
@@ -1045,7 +1057,8 @@ mod tests {
         let mut g = Graphics::default();
         draw(&mut g, rect, &ctx(&r, &p), DrawingUnits::Millimeter);
         assert_eq!(g.lines[0].a, [140.0, 10.0]);
-        assert!(g.lines.iter().all(|l| l.a[0] != 50.0));
+        let dashes: Vec<_> = g.lines.iter().filter(|l| l.a[0] == 50.0).collect();
+        assert!(dashes.len() > 3 && dashes.iter().all(|l| l.weight == Weight::Center));
         assert_eq!(g.texts.len(), 1);
         assert_eq!(g.texts[0].text, "ACME: --");
         assert_eq!(g.texts[0].pos, [160.0, 20.0]);
@@ -1056,7 +1069,7 @@ mod tests {
         assert_eq!(raw.texts[0].text, "{Customer}: {Drawing number}");
         // Its box is where views and tables keep clear of.
         let b = block_rect(&p, inner, SheetSize::IsoA4);
-        assert_eq!((b.min[0], b.max[1] > 20.0), (140.0, true));
+        assert_eq!((b.min[0], b.max[1] > 20.0), (50.0, true));
         assert_eq!(
             block_rect(&TitleProps::default(), inner, SheetSize::IsoA4),
             rect

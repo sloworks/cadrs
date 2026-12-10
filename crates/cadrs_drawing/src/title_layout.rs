@@ -1,6 +1,6 @@
 //! A title block of the drawing's own: lines, circles, texts and the projection symbol that
 //! "Edit sheet" places, drawn in place of the built-in block on every sheet. Construction lines
-//! only guide editing: they are never drawn, printed or exported.
+//! are drawn dashed and thin.
 //!
 //! Points are millimetres from the frame's inner bottom-right corner, so the block stays in the
 //! corner when a sheet changes size. A text reads properties in braces like a title block cell
@@ -26,7 +26,7 @@ pub enum BlockKind {
         b: P2,
         #[serde(default)]
         weight: LineWeight,
-        /// Shown and snapped to while editing only.
+        /// Drawn dashed and thin.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         construction: bool,
     },
@@ -112,7 +112,7 @@ impl BlockItem {
         })
     }
 
-    /// A construction line: not part of the block as drawn.
+    /// A construction line.
     pub fn is_construction(&self) -> bool {
         matches!(
             self.kind,
@@ -212,18 +212,14 @@ pub fn item_bounds(item: &BlockItem) -> (P2, P2) {
     }
 }
 
-/// The box of the layout as drawn (construction lines left out), `None` when that is empty.
+/// The box of the whole layout, `None` when it is empty.
 pub fn layout_bounds(items: &[BlockItem]) -> Option<(P2, P2)> {
-    items
-        .iter()
-        .filter(|i| !i.is_construction())
-        .map(item_bounds)
-        .reduce(|(lo, hi), (a, b)| {
-            (
-                [lo[0].min(a[0]), lo[1].min(a[1])],
-                [hi[0].max(b[0]), hi[1].max(b[1])],
-            )
-        })
+    items.iter().map(item_bounds).reduce(|(lo, hi), (a, b)| {
+        (
+            [lo[0].min(a[0]), lo[1].min(a[1])],
+            [hi[0].max(b[0]), hi[1].max(b[1])],
+        )
+    })
 }
 
 /// The polyline an item is highlighted by: a line or circle itself, else its box.
@@ -368,7 +364,7 @@ mod tests {
         let guide = BlockItem::construction_line([-200.0, 0.0], [-200.0, 90.0]);
         assert!(guide.is_construction() && !line.is_construction());
         let (lo, _) = layout_bounds(&[line.clone(), guide.clone()]).unwrap();
-        assert_eq!(lo[0], -100.0);
+        assert_eq!(lo[0], -200.0);
         let items = vec![line, text, circle, guide];
         let s = ron::to_string(&items).unwrap();
         let back: Vec<BlockItem> = ron::from_str(&s).unwrap();
