@@ -929,6 +929,16 @@ and 293. Not traced.
   - 12 rounds and chamfers not traced; case 174 needs `geom::rolling_strip` on a spine that is no
     ellipse.
 
+### ☐ A loft along a path refuses Thin, point ends, profiles with holes and guides
+`Kernel::loft_path` (`loft_build::loft_path`) samples the profiles; each of these is an error.
+
+- **Wanted:** as `loft_with` takes them: Thin, a point as the first or last profile, holes
+  (lofted loop by loop as `loft_with_holes` does), and guides with the path.
+- **Done when:** `loft_path::` has a test for each.
+- **Known:** the surface is always the sampled interpolation (96 samples a curve), never the
+  exact skin, so a path that is a straight line gives a B-spline wall where `loft_with` gives
+  planes and cones.
+
 ## Speed
 
 ### ☐ The fast suite runs 3.2% more instructions than at `cfe671f8`

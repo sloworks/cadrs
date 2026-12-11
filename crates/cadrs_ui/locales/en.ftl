@@ -2656,6 +2656,8 @@ model-sweep-regions = Faces and sketch regions to sweep
 model-sweep-path = Sweep path
 # The profiles a Loft goes through (a field's placeholder).
 model-loft-profiles = Profiles
+model-loft-path = Path
+model-loft-path-field = Loft path
 # The heading of a Loft's start and end conditions.
 model-loft-end-conditions = End conditions
 model-loft-start-condition = Start profile condition
