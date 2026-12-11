@@ -253,6 +253,7 @@ ui-text-dialog-characters = Символов: { $count }/{ $max }
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Новая переменная…
+ui-value-list-forget = Убрать из подсказок
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Рабочая область
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = Новый эскиз на развертке
 shell-doc-flat-export = Экспорт развертки в DXF/DWG…
 shell-doc-add-to-folder = Добавить выбранное в папку…
 shell-doc-show-all-sketches = Показать все эскизы
+shell-doc-hide-all-sketches = Скрыть все эскизы
 shell-doc-section-view-ellipsis = Сечение…
 shell-doc-dynamic-suppression = Динамическое подавление
 shell-doc-suppress-by-variable = Подавлять по переменной…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = Поиск инструментов
 view-shortcut-look-here = «Взгляните сюда»: показать место всем в общем документе
 view-shortcut-shortcut-toolbar = Панель быстрого доступа
 view-shortcut-tab-manager = Диспетчер вкладок
+view-shortcut-document-tab = Вкладка документа 1–9
 view-shortcut-cycle-tabs = Переключение недавних вкладок
 view-shortcut-delete-features = Удалить выбранные элементы
 view-shortcut-fillet = Скругление
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = Поместить выбранные элемент�
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Проецировать
+sketch-tool-intersection = Пересечение
 sketch-tool-line = Отрезок
 sketch-tool-midpoint-line = Отрезок от середины
 sketch-tool-corner-rectangle = Прямоугольник по углам
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = Изменить внешний вид эскиза
 view-ctx-curve-appearance = Изменить внешний вид кривой…
 view-ctx-hide-planes = Скрыть плоскости
 view-ctx-show-planes = Показать плоскости
+view-ctx-show-all-planes = Показать все плоскости
+view-ctx-hide-all-planes = Скрыть все плоскости
 sketch-menu-confirm-named = Подтвердить { $name }
 sketch-menu-copy = Копировать эскиз
 sketch-menu-show-all = Показать все
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = Редактировать { $name } в послед�
 sketch-constraint-not-applicable = Зависимость «{ $constraint }» неприменима к выбранному
 sketch-normal-pick-line-first = Сначала выберите отрезок, затем плоскость
 sketch-normal-plane-parallel = Нормаль: плоскость параллельна эскизу
+sketch-plane-parallel = Плоскость параллельна эскизу
 sketch-glyph-select-geometry = Выбрать геометрию
 sketch-glyph-hide = Скрыть зависимости
 sketch-glyph-escape = Выйти из инструмента зависимостей
@@ -1765,6 +1772,8 @@ model-sweep-curves = Ребра и кривые эскиза для сдвига
 model-sweep-regions = Грани и области эскиза для сдвига
 model-sweep-path = Траектория сдвига
 model-loft-profiles = Профили
+model-loft-path = Траектория
+model-loft-path-field = Траектория лофта
 model-loft-end-conditions = Граничные условия
 model-loft-start-condition = Условие начального профиля
 model-loft-start-direction = Начальное направление
@@ -2073,12 +2082,14 @@ model-measure-empty = Выберите объекты для измерения
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Переопределить
+model-mass-override-tip = Использовать введённую массу вместо массы материалов
 model-mass-inertia-heading = Моменты инерции ({ $units })
 model-mass-title = Массовые характеристики и свойства сечения
 model-mass-faces = Грани для измерения
 model-mass-centroid = Центроид
 model-mass-reference-frame = Соединитель для системы координат
 model-mass-show-variance = Показать погрешность расчета
+model-mass-variance-unsupported = Пока не поддерживается ядром
 model-mass = Масса
 model-mass-unit = Единица массы
 model-mass-volume = Объем

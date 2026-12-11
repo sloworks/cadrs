@@ -65,6 +65,7 @@ pub mod plane;
 pub mod popup_toolbars;
 pub mod preferences;
 pub mod properties;
+pub mod property_values;
 pub mod rebuild;
 pub mod render;
 pub mod repair;

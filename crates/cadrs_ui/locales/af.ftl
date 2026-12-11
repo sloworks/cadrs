@@ -253,6 +253,7 @@ ui-text-dialog-characters = { $count }/{ $max } karakters
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Nuwe veranderlike…
+ui-value-list-forget = Verwyder uit voorstelle
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Werkruimte
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = Nuwe skets op plat uitleg
 shell-doc-flat-export = Voer DXF/DWG van plat uitleg uit…
 shell-doc-add-to-folder = Voeg seleksie by vouer…
 shell-doc-show-all-sketches = Wys alle sketse
+shell-doc-hide-all-sketches = Versteek alle sketse
 shell-doc-section-view-ellipsis = Snitaansig…
 shell-doc-dynamic-suppression = Dinamiese onderdrukking
 shell-doc-suppress-by-variable = Onderdruk volgens veranderlike…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = Soek gereedskap
 view-shortcut-look-here = Kyk hier: wys dit vir almal in 'n gedeelde dokument uit
 view-shortcut-shortcut-toolbar = Kortpadnutsbalk
 view-shortcut-tab-manager = Oortjiebestuurder
+view-shortcut-document-tab = Dokument-oortjie 1 tot 9
 view-shortcut-cycle-tabs = Blaai deur onlangse oortjies
 view-shortcut-delete-features = Skrap gekose kenmerke
 view-shortcut-fillet = Afronding
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = Plaas die gekose kenmerke in 'n nuwe vouer
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Gebruik
+sketch-tool-intersection = Snyding
 sketch-tool-line = Lyn
 sketch-tool-midpoint-line = Middelpuntlyn
 sketch-tool-corner-rectangle = Hoekreghoek
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = Wysig sketsvoorkoms…
 view-ctx-curve-appearance = Wysig krommevoorkoms…
 view-ctx-hide-planes = Versteek vlakke
 view-ctx-show-planes = Wys vlakke
+view-ctx-show-all-planes = Wys alle vlakke
+view-ctx-hide-all-planes = Versteek alle vlakke
 sketch-menu-confirm-named = Bevestig { $name }
 sketch-menu-copy = Kopieer skets
 sketch-menu-show-all = Wys alles
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = Wysig gesonde toestand van { $name }…
 sketch-constraint-not-applicable = { $constraint } is nie op die seleksie van toepassing nie
 sketch-normal-pick-line-first = Kies eers 'n lyn, dan die vlak
 sketch-normal-plane-parallel = Normaal: die vlak is parallel aan die skets
+sketch-plane-parallel = Die vlak is parallel aan die skets
 sketch-glyph-select-geometry = Kies geometrie
 sketch-glyph-hide = Versteek beperkings
 sketch-glyph-escape = Verlaat beperking
@@ -1765,6 +1772,8 @@ model-sweep-curves = Rande en sketskrommes om te vee
 model-sweep-regions = Vlakke en sketsgebiede om te vee
 model-sweep-path = Veebaan
 model-loft-profiles = Profiele
+model-loft-path = Baan
+model-loft-path-field = Loftbaan
 model-loft-end-conditions = Eindtoestande
 model-loft-start-condition = Toestand van beginprofiel
 model-loft-start-direction = Beginrigting
@@ -2073,12 +2082,14 @@ model-measure-empty = Kies entiteite om te meet
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Oorskryf
+model-mass-override-tip = Gebruik 'n ingetikte massa in plaas van die materiale s'n
 model-mass-inertia-heading = Massatraagheidsmomente ({ $units })
 model-mass-title = Massa- en deursnee-eienskappe
 model-mass-faces = Vlakke om te meet
 model-mass-centroid = Sentroïed
 model-mass-reference-frame = Verbinder vir verwysingsraam
 model-mass-show-variance = Wys berekeningsvariansie
+model-mass-variance-unsupported = Word nog nie deur die kern ondersteun nie
 model-mass = Massa
 model-mass-unit = Massa-eenheid
 model-mass-volume = Volume

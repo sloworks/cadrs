@@ -21,6 +21,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Alt</kbd>+<kbd>C</kbd> | Search tools |
 | <kbd>Alt</kbd>+<kbd>click</kbd> | Look here: point it out to everyone in a shared document |
 | <kbd>Tab</kbd> | Shortcut toolbar |
+| <kbd>Ctrl</kbd>+<kbd>1 … Ctrl</kbd>+<kbd>9</kbd> | Document tab 1 to 9 |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 
 ## Part Studio

@@ -120,6 +120,7 @@ impl Plugin for DocumentPlugin {
                     sync_document_name,
                     crate::units_dialog::sync_units,
                     document_shortcuts,
+                    tab_shortcuts.after(rebuild_tabs),
                     sync_viewport_readouts,
                     auto_save,
                     scroll_to_revealed.after(rebuild_feature_rows),
@@ -141,6 +142,8 @@ impl Plugin for DocumentPlugin {
             .add_observer(on_derived_toggle)
             .add_observer(on_feature_double_click)
             .add_observer(on_feature_context_menu)
+            .add_observer(on_plane_context_menu)
+            .add_observer(on_plane_menu_action)
             .add_observer(on_error_icon_click)
             .add_observer(on_feature_menu_action)
             .add_systems(Update, sync_root_row.run_if(in_state(AppState::Document)))
@@ -1458,11 +1461,15 @@ fn rebuild_tabs(
             .is_some_and(|a| cadrs_core::tab_tree::tabs_in(&layout, f).contains(&a))
     };
     commands.entity(strip).with_children(|s| {
-        for (entry, node) in new.tabs.iter().zip(names) {
+        for (place, (entry, node)) in new.tabs.iter().zip(names).enumerate() {
+            let keyed = |tab: Tab| match tab_shortcut(place) {
+                Some(keys) => tab.shortcut(keys),
+                None => tab,
+            };
             match entry {
                 StripEntry::Tab(id, name, kind) => {
                     s.spawn((
-                        Tab::new(node, name.clone())
+                        keyed(Tab::new(node, name.clone()))
                             .icon(kind.icon())
                             .selected(Some(*id) == new.active)
                             .build(&theme),
@@ -1473,12 +1480,15 @@ fn rebuild_tabs(
                 // lists its tabs above it (`tab_folders`).
                 StripEntry::Folder(id, name, count) => {
                     s.spawn((
-                        Tab::new(node.replacen("tab-", "tab-folder-", 1), name.clone())
-                            .icon("folder")
-                            .trailing_icon("chevron-up")
-                            .width(170.0)
-                            .marked(holds_active(*id))
-                            .build(&theme),
+                        keyed(Tab::new(
+                            node.replacen("tab-", "tab-folder-", 1),
+                            name.clone(),
+                        ))
+                        .icon("folder")
+                        .trailing_icon("chevron-up")
+                        .width(170.0)
+                        .marked(holds_active(*id))
+                        .build(&theme),
                         crate::tab_folders::FolderTab(*id),
                         Tooltip::new(tr_with(
                             "shell-doc-folder-tab-tooltip",
@@ -1489,6 +1499,88 @@ fn rebuild_tabs(
             }
         }
     });
+}
+
+/// How many of the tab bar's tabs have keys: Ctrl+1 to Ctrl+9 (#669).
+const KEYED_TABS: usize = 9;
+
+/// The keys of the tab bar's tab at `place` (from 0), if it has any.
+fn tab_shortcut(place: usize) -> Option<String> {
+    (place < KEYED_TABS).then(|| format!("Ctrl+{}", place + 1))
+}
+
+/// Which of the tab bar's tabs (from 0) the active tab is, or -1 when it is in a folder.
+pub(crate) fn active_tab_place(world: &World) -> i32 {
+    let snapshot = world.resource::<ShellSnapshot>();
+    snapshot
+        .tabs
+        .iter()
+        .position(|e| matches!(e, StripEntry::Tab(id, ..) if Some(*id) == snapshot.active))
+        .map_or(-1, |p| p as i32)
+}
+
+/// Ctrl+1 to Ctrl+9 open the tab bar's first nine tabs, as a click on each would: a folder's
+/// list opens, and closes at the second press (#669).
+fn tab_shortcuts(
+    mut keys_in: MessageReader<KeyboardInput>,
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<InputFocus>,
+    q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
+    q_dialogs: Query<(), With<cadrs_ui::DialogRoot>>,
+    snapshot: Res<ShellSnapshot>,
+    mut commands: Commands,
+) {
+    let typing = focus.get().is_some_and(|e| q_fields.contains(e));
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let other = keys.any_pressed([
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+    ]);
+    for k in keys_in.read() {
+        if k.state != ButtonState::Pressed
+            || k.repeat
+            || typing
+            || !ctrl
+            || other
+            || !q_dialogs.is_empty()
+        {
+            continue;
+        }
+        let place = match k.shortcut_code() {
+            KeyCode::Digit1 => 0,
+            KeyCode::Digit2 => 1,
+            KeyCode::Digit3 => 2,
+            KeyCode::Digit4 => 3,
+            KeyCode::Digit5 => 4,
+            KeyCode::Digit6 => 5,
+            KeyCode::Digit7 => 6,
+            KeyCode::Digit8 => 7,
+            KeyCode::Digit9 => 8,
+            _ => continue,
+        };
+        match snapshot.tabs.get(place) {
+            Some(StripEntry::Tab(id, ..)) => {
+                let id = *id;
+                commands.queue(move |world: &mut World| {
+                    cadrs_ui::menu::close_all_menus(world);
+                    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+                        && doc.active != Some(id)
+                    {
+                        doc.set_active(id);
+                    }
+                });
+            }
+            Some(StripEntry::Folder(id, ..)) => {
+                let id = *id;
+                commands.queue(move |world: &mut World| {
+                    crate::tab_folders::toggle_folder_list(world, id)
+                });
+            }
+            None => {}
+        }
+    }
 }
 
 /// The assembly's row shows for a studio of instances alone, the hint for an empty assembly.
@@ -3331,6 +3423,7 @@ fn studio_panel(
                                             )
                                             .build(t),
                                             PickRow(Pick::Plane(k)),
+                                            ContextMenuTarget,
                                         ));
                                     }
                                 });
@@ -6074,6 +6167,67 @@ pub fn edit_feature(world: &mut World, id: FeatureId) {
     }
 }
 
+/// The default plane a row's context menu is open for.
+#[derive(Component)]
+struct PlaneMenuFor(PlaneKind);
+
+/// A default plane's row right-clicked (#216): Hide or Show it, Show all planes, Hide all
+/// planes.
+fn on_plane_context_menu(
+    ev: On<ContextMenuRequested>,
+    q: Query<&PickRow>,
+    planes: Res<crate::viewport::PlanesVisible>,
+    doc: Option<Res<ActiveDocument>>,
+    cache: Res<crate::parts::PartCache>,
+    theme: Res<Theme>,
+    mut commands: Commands,
+) {
+    let Ok(PickRow(Pick::Plane(k))) = q.get(ev.entity) else {
+        return;
+    };
+    let (shown, hidden) = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .map_or((false, false), |el| {
+            crate::feature_menu::planes_shown_hidden(el, &cache)
+        });
+    let menu = Menu::new("plane-context-menu")
+        .min_width(160.0)
+        .item_height(22.0)
+        .icon_size(14.0)
+        .item(if planes.shows(*k) {
+            MenuItem::new("plane-hide", tr("common-hide")).icon("hidden")
+        } else {
+            MenuItem::new("plane-show", tr("common-show")).icon("visible")
+        })
+        .item(MenuItem::new("plane-show-all", tr("view-ctx-show-all-planes")).disabled(!hidden))
+        .item(MenuItem::new("plane-hide-all", tr("view-ctx-hide-all-planes")).disabled(!shown));
+    let anchor = open_context_menu(&mut commands, ev.position, menu.build(&theme));
+    commands
+        .entity(anchor)
+        .insert((PlaneMenuFor(*k), DespawnOnExit(AppState::Document)));
+}
+
+fn on_plane_menu_action(
+    ev: On<MenuAction>,
+    q_anchor: Query<&PlaneMenuFor, With<ContextMenuAnchor>>,
+    mut planes: ResMut<crate::viewport::PlanesVisible>,
+    mut commands: Commands,
+) {
+    let Ok(PlaneMenuFor(k)) = q_anchor.get(ev.entity) else {
+        return;
+    };
+    match ev.item.as_str() {
+        "plane-show" => planes.set(*k, true),
+        "plane-hide" => planes.set(*k, false),
+        "plane-show-all" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, true)),
+        "plane-hide-all" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, false)),
+        _ => {}
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn on_feature_context_menu(
     ev: On<ContextMenuRequested>,
@@ -6179,6 +6333,9 @@ fn on_feature_context_menu(
             .iter()
             .position(|f| f.id == row.0)
             .is_some_and(|i| el.rollback_index() == i + 1)
+    });
+    let (planes_shown, planes_hidden) = el.map_or((false, false), |el| {
+        crate::feature_menu::planes_shown_hidden(el, &cache)
     });
     let in_dialog = session.is_some() || extrude.is_some();
     let shown = if is_plane || is_curve {
@@ -6368,6 +6525,22 @@ fn on_feature_context_menu(
             "feature-show-all-sketches",
             tr("shell-doc-show-all-sketches"),
         ))
+        .item(MenuItem::new(
+            "feature-hide-all-sketches",
+            tr("shell-doc-hide-all-sketches"),
+        ));
+    if is_plane {
+        menu = menu
+            .item(
+                MenuItem::new("feature-show-all-planes", tr("view-ctx-show-all-planes"))
+                    .disabled(!planes_hidden),
+            )
+            .item(
+                MenuItem::new("feature-hide-all-planes", tr("view-ctx-hide-all-planes"))
+                    .disabled(!planes_shown),
+            );
+    }
+    menu = menu
         .separator()
         .item(
             MenuItem::new(
@@ -6475,6 +6648,7 @@ fn on_feature_context_menu(
         menu = menu.without(&[
             "feature-edit-healthy",
             "feature-show-all-sketches",
+            "feature-hide-all-sketches",
             "feature-section-view",
             "feature-dynamic-suppression",
             "feature-add-comment",
@@ -6568,7 +6742,14 @@ fn on_feature_menu_action(
         "feature-hide" => commands.queue(move |world: &mut World| {
             crate::feature_menu::set_sketch_visible(world, id, false)
         }),
-        "feature-show-all-sketches" => commands.queue(crate::feature_menu::show_all_sketches),
+        "feature-show-all-sketches" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_sketches_visible(world, true)),
+        "feature-hide-all-sketches" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_sketches_visible(world, false)),
+        "feature-show-all-planes" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, true)),
+        "feature-hide-all-planes" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, false)),
         "feature-zoom-to" => {
             commands.queue(move |world: &mut World| crate::feature_menu::zoom_to_feature(world, id))
         }
@@ -7007,6 +7188,76 @@ mod layout_tests {
             app.world().resource::<ActiveDocument>().history.redo_len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod tab_shortcut_tests {
+    use super::*;
+    use bevy::input::keyboard::Key;
+
+    fn press(app: &mut App, code: KeyCode, ch: &str) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code,
+            logical_key: Key::Character(ch.into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    }
+
+    /// #669: Ctrl+1 to Ctrl+9 open the tab bar's tabs by their place, and nothing past the last.
+    #[test]
+    fn ctrl_digits_open_tabs_by_place() {
+        let mut doc = cadrs_core::Document::new("Tabs");
+        while doc.elements.len() < 3 {
+            doc.elements
+                .push(cadrs_core::Element::part_studio("Another"));
+        }
+        let ids: Vec<ElementId> = doc.elements.iter().map(|e| e.id).collect();
+        let mut active = ActiveDocument::new(doc);
+        active.set_active(ids[0]);
+        let snapshot = ShellSnapshot {
+            tabs: snapshot_of(&active).tabs,
+            active: Some(ids[0]),
+            ..default()
+        };
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::ControlLeft);
+        let mut app = App::new();
+        app.add_message::<KeyboardInput>()
+            .insert_resource(active)
+            .insert_resource(snapshot)
+            .insert_resource(keys)
+            .init_resource::<InputFocus>()
+            .add_systems(Update, tab_shortcuts);
+        let now = |app: &App| app.world().resource::<ActiveDocument>().active;
+        press(&mut app, KeyCode::Digit3, "3");
+        assert_eq!(now(&app), Some(ids[2]));
+        press(&mut app, KeyCode::Digit2, "2");
+        assert_eq!(now(&app), Some(ids[1]));
+        press(&mut app, KeyCode::Digit9, "9");
+        assert_eq!(now(&app), Some(ids[1]));
+        // (Shift+2 is the toolbar's second tab, not the document's.)
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        press(&mut app, KeyCode::Digit1, "1");
+        assert_eq!(now(&app), Some(ids[1]));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release_all();
+        press(&mut app, KeyCode::Digit1, "1");
+        assert_eq!(now(&app), Some(ids[1]));
+    }
+
+    #[test]
+    fn the_first_nine_tabs_have_keys() {
+        assert_eq!(tab_shortcut(0).as_deref(), Some("Ctrl+1"));
+        assert_eq!(tab_shortcut(8).as_deref(), Some("Ctrl+9"));
+        assert_eq!(tab_shortcut(9), None);
     }
 }
 

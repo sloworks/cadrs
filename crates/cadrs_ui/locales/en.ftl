@@ -339,7 +339,7 @@ preferences-touch-hold-note = Lifted without moving, it is a right-click, which 
 # Preferences › Navigation › View: the row's label, its switch, and the note under it.
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
-preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it, as N does.
+preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
 # The heading of the SpaceMouse settings (3Dconnexion's 6-DoF controller; keep the product name).
 preferences-space-mouse-heading = SpaceMouse
 preferences-space-mouse-zoom = Zoom by
@@ -473,6 +473,7 @@ ui-text-dialog-characters = { $count }/{ $max } characters
 ## crates/cadrs_ui/src/variable_list.rs
 # The last row of the variable suggestions, which makes a new variable.
 ui-variable-list-new-variable = New variable…
+ui-value-list-forget = Remove from suggestions
 
 ## crates/cadrs_ui/src/version_graph.rs
 # The version graph's legend: the symbol for the workspace (the editable state of a branch).
@@ -1429,6 +1430,7 @@ shell-doc-flat-sketch = New sketch on flat pattern
 shell-doc-flat-export = Export DXF/DWG of flat pattern…
 shell-doc-add-to-folder = Add selection to folder…
 shell-doc-show-all-sketches = Show all sketches
+shell-doc-hide-all-sketches = Hide all sketches
 shell-doc-section-view-ellipsis = Section view…
 # Suppression that follows a variable or a configuration.
 shell-doc-dynamic-suppression = Dynamic suppression
@@ -1947,6 +1949,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
 view-shortcut-fillet = Fillet
@@ -2013,6 +2016,7 @@ view-shortcut-no-inferencing = Hold to turn off inferencing
 ## crates/cadrs_app/src/sketch.rs
 # Sketch tools: their names (toolbar menus, Search tools, the Keyboard shortcuts dialog).
 sketch-tool-use = Use
+sketch-tool-intersection = Intersection
 sketch-tool-line = Line
 sketch-tool-midpoint-line = Midpoint line
 sketch-tool-corner-rectangle = Corner rectangle
@@ -2198,6 +2202,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# Every plane of the Part Studio: its three default planes and its Plane features.
+view-ctx-show-all-planes = Show all planes
+view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch
@@ -2222,6 +2229,7 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
+sketch-plane-parallel = The plane is parallel to the sketch
 # A constraint glyph's context menu.
 sketch-glyph-select-geometry = Select geometry
 sketch-glyph-hide = Hide constraints
@@ -2655,6 +2663,8 @@ model-sweep-regions = Faces and sketch regions to sweep
 model-sweep-path = Sweep path
 # The profiles a Loft goes through (a field's placeholder).
 model-loft-profiles = Profiles
+model-loft-path = Path
+model-loft-path-field = Loft path
 # The heading of a Loft's start and end conditions.
 model-loft-end-conditions = End conditions
 model-loft-start-condition = Start profile condition
@@ -3129,6 +3139,7 @@ model-measure-empty = Select entities to measure
 ## crates/cadrs_app/src/mass_props.rs
 # A checkbox: a value typed in is used instead of the computed one.
 model-mass-override = Override
+model-mass-override-tip = Use a typed mass instead of the materials'
 # { $units } are the units of the values ("kg mm²").
 model-mass-inertia-heading = Mass moments of inertia ({ $units })
 model-mass-title = Mass and section properties
@@ -3137,6 +3148,7 @@ model-mass-faces = Faces to measure
 model-mass-centroid = Centroid
 model-mass-reference-frame = Connector for reference frame
 model-mass-show-variance = Show calculation variance
+model-mass-variance-unsupported = Not supported by the kernel yet
 model-mass = Mass
 model-mass-unit = Mass unit
 model-mass-volume = Volume

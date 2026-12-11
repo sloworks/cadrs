@@ -253,6 +253,7 @@ ui-text-dialog-characters = { $count }/{ $max } 个字符
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = 新建变量…
+ui-value-list-forget = 从建议中移除
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = 工作区
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = 在展开图上新建草图
 shell-doc-flat-export = 导出展开图的 DXF/DWG…
 shell-doc-add-to-folder = 将所选内容添加到文件夹…
 shell-doc-show-all-sketches = 显示所有草图
+shell-doc-hide-all-sketches = 隐藏所有草图
 shell-doc-section-view-ellipsis = 剖视图…
 shell-doc-dynamic-suppression = 动态压缩
 shell-doc-suppress-by-variable = 按变量压缩…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = 搜索工具
 view-shortcut-look-here = 请看这里：在共享文档中向所有人指出该处
 view-shortcut-shortcut-toolbar = 快捷工具栏
 view-shortcut-tab-manager = 选项卡管理器
+view-shortcut-document-tab = 文档选项卡 1 到 9
 view-shortcut-cycle-tabs = 循环切换最近的选项卡
 view-shortcut-delete-features = 删除所选特征
 view-shortcut-fillet = 圆角
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = 将所选特征放入新文件夹
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = 使用
+sketch-tool-intersection = 交线
 sketch-tool-line = 直线
 sketch-tool-midpoint-line = 中点线
 sketch-tool-corner-rectangle = 边角矩形
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = 编辑草图外观…
 view-ctx-curve-appearance = 编辑曲线外观…
 view-ctx-hide-planes = 隐藏平面
 view-ctx-show-planes = 显示平面
+view-ctx-show-all-planes = 显示所有平面
+view-ctx-hide-all-planes = 隐藏所有平面
 sketch-menu-confirm-named = 确认 { $name }
 sketch-menu-copy = 复制草图
 sketch-menu-show-all = 全部显示
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = 编辑 { $name } 的正常状态…
 sketch-constraint-not-applicable = { $constraint } 不适用于所选内容
 sketch-normal-pick-line-first = 请先选择一条直线，再选择平面
 sketch-normal-plane-parallel = 法向：该平面与草图平行
+sketch-plane-parallel = 该平面与草图平行
 sketch-glyph-select-geometry = 选择几何体
 sketch-glyph-hide = 隐藏约束
 sketch-glyph-escape = 退出约束
@@ -1765,6 +1772,8 @@ model-sweep-curves = 要扫掠的边和草图曲线
 model-sweep-regions = 要扫掠的面和草图区域
 model-sweep-path = 扫掠路径
 model-loft-profiles = 轮廓
+model-loft-path = 路径
+model-loft-path-field = 放样路径
 model-loft-end-conditions = 起始/结束约束
 model-loft-start-condition = 起始轮廓条件
 model-loft-start-direction = 起始方向
@@ -2073,12 +2082,14 @@ model-measure-empty = 选择要测量的图元
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = 覆盖
+model-mass-override-tip = 使用输入的质量而不是材料的质量
 model-mass-inertia-heading = 质量惯性矩（{ $units }）
 model-mass-title = 质量和截面属性
 model-mass-faces = 要测量的面
 model-mass-centroid = 形心
 model-mass-reference-frame = 参考坐标系的连接器
 model-mass-show-variance = 显示计算偏差
+model-mass-variance-unsupported = 内核尚不支持
 model-mass = 质量
 model-mass-unit = 质量单位
 model-mass-volume = 体积

@@ -253,6 +253,7 @@ ui-text-dialog-characters = { $count }/{ $max } Zeichen
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Neue Variable…
+ui-value-list-forget = Aus Vorschlägen entfernen
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Arbeitsbereich
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = Neue Skizze auf Abwicklung
 shell-doc-flat-export = Abwicklung als DXF/DWG exportieren…
 shell-doc-add-to-folder = Auswahl zu Ordner hinzufügen…
 shell-doc-show-all-sketches = Alle Skizzen einblenden
+shell-doc-hide-all-sketches = Alle Skizzen ausblenden
 shell-doc-section-view-ellipsis = Schnittansicht…
 shell-doc-dynamic-suppression = Dynamische Unterdrückung
 shell-doc-suppress-by-variable = Über Variable unterdrücken…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = Werkzeuge suchen
 view-shortcut-look-here = Hier ansehen: allen in einem geteilten Dokument zeigen
 view-shortcut-shortcut-toolbar = Schnellzugriffsleiste
 view-shortcut-tab-manager = Registerkarten-Manager
+view-shortcut-document-tab = Dokument-Registerkarte 1 bis 9
 view-shortcut-cycle-tabs = Zwischen zuletzt verwendeten Registerkarten wechseln
 view-shortcut-delete-features = Ausgewählte Features löschen
 view-shortcut-fillet = Verrundung
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = Ausgewählte Features in einen neuen Ordner legen
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Übernehmen
+sketch-tool-intersection = Schnittkurve
 sketch-tool-line = Linie
 sketch-tool-midpoint-line = Mittelpunktlinie
 sketch-tool-corner-rectangle = Eckrechteck
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = Skizzendarstellung bearbeiten…
 view-ctx-curve-appearance = Kurvendarstellung bearbeiten…
 view-ctx-hide-planes = Ebenen ausblenden
 view-ctx-show-planes = Ebenen einblenden
+view-ctx-show-all-planes = Alle Ebenen einblenden
+view-ctx-hide-all-planes = Alle Ebenen ausblenden
 sketch-menu-confirm-named = { $name } bestätigen
 sketch-menu-copy = Skizze kopieren
 sketch-menu-show-all = Alle einblenden
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = { $name } im letzten fehlerfreien Zustand bearbeiten�
 sketch-constraint-not-applicable = { $constraint } ist auf die Auswahl nicht anwendbar
 sketch-normal-pick-line-first = Zuerst eine Linie auswählen, dann die Ebene
 sketch-normal-plane-parallel = Normal: Die Ebene ist parallel zur Skizze
+sketch-plane-parallel = Die Ebene ist parallel zur Skizze
 sketch-glyph-select-geometry = Geometrie auswählen
 sketch-glyph-hide = Abhängigkeiten ausblenden
 sketch-glyph-escape = Abhängigkeitswerkzeug verlassen
@@ -1765,6 +1772,8 @@ model-sweep-curves = Auszutragende Kanten und Skizzenkurven
 model-sweep-regions = Auszutragende Flächen und Skizzenbereiche
 model-sweep-path = Austragungspfad
 model-loft-profiles = Profile
+model-loft-path = Pfad
+model-loft-path-field = Ausformungspfad
 model-loft-end-conditions = Endbedingungen
 model-loft-start-condition = Bedingung am Startprofil
 model-loft-start-direction = Startrichtung
@@ -2073,12 +2082,14 @@ model-measure-empty = Elemente zum Messen auswählen
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Überschreiben
+model-mass-override-tip = Eine eingegebene Masse statt der aus den Materialien verwenden
 model-mass-inertia-heading = Massenträgheitsmomente ({ $units })
 model-mass-title = Masse- und Schnitteigenschaften
 model-mass-faces = Zu messende Flächen
 model-mass-centroid = Flächenschwerpunkt
 model-mass-reference-frame = Konnektor als Bezugssystem
 model-mass-show-variance = Berechnungsabweichung anzeigen
+model-mass-variance-unsupported = Vom Kernel noch nicht unterstützt
 model-mass = Masse
 model-mass-unit = Masseeinheit
 model-mass-volume = Volumen

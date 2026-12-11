@@ -523,6 +523,13 @@ fn scenario_sketch_create_on_front() {
     run_scenario("sketch_create_on_front");
 }
 
+/// #673: the view turns square to a sketch's plane when it gets one or is opened again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_square() {
+    run_scenario("sketch_view_square");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_edit_existing() {
@@ -1022,6 +1029,12 @@ fn scenario_sketch_pattern_part_edge() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_constrain_to_other_sketch() {
     run_scenario("constrain_to_other_sketch");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_intersection_planes() {
+    run_scenario("sketch_intersection_planes");
 }
 
 #[test]
@@ -1581,6 +1594,13 @@ fn scenario_loft_surface_curves() {
     run_scenario("loft_surface_curves");
 }
 
+/// Loft › Path: ticking Path shows the Loft path field, and the loft follows the picked sketch.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_loft_path() {
+    run_scenario("loft_path");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps22_skip_instances() {
@@ -1635,6 +1655,13 @@ fn scenario_course_insp_feature_menu() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_suppress_by_variable() {
     run_scenario("course_insp_suppress_by_variable");
+}
+
+// #216: Show all planes, Hide all planes, Hide all sketches.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_all_planes_and_sketches_visibility() {
+    run_scenario("all_planes_and_sketches_visibility");
 }
 
 #[test]
@@ -2006,6 +2033,13 @@ fn scenario_derived_import_file() {
     run_scenario("derived_import_file");
 }
 
+// Issue #647: a location picked from another Derived feature's mate connectors.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_derived_on_derived_connector() {
+    run_scenario("derived_on_derived_connector");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_drawing_import_file() {
@@ -2030,6 +2064,13 @@ fn scenario_course_td_documents_import() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_td_tab_folders() {
     run_scenario("course_td_tab_folders");
+}
+
+// #669: Ctrl+1 to Ctrl+9 open the tab bar's tabs.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_tab_shortcuts() {
+    run_scenario("tab_shortcuts");
 }
 
 #[test]
@@ -3202,6 +3243,12 @@ fn scenario_configurations_drawing() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations_properties() {
     run_scenario("configurations_properties");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_properties_remembered_values() {
+    run_scenario("properties_remembered_values");
 }
 
 #[test]

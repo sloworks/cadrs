@@ -253,6 +253,7 @@ ui-text-dialog-characters = { $count }/{ $max } tekens
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Nieuwe variabele…
+ui-value-list-forget = Verwijderen uit suggesties
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Werkruimte
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = Nieuwe schets op uitslag
 shell-doc-flat-export = DXF/DWG van uitslag exporteren…
 shell-doc-add-to-folder = Selectie aan map toevoegen…
 shell-doc-show-all-sketches = Alle schetsen weergeven
+shell-doc-hide-all-sketches = Alle schetsen verbergen
 shell-doc-section-view-ellipsis = Doorsnede…
 shell-doc-dynamic-suppression = Dynamische onderdrukking
 shell-doc-suppress-by-variable = Onderdrukken via variabele…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = Functies zoeken
 view-shortcut-look-here = Kijk hier: wijs het iedereen aan in een gedeeld document
 view-shortcut-shortcut-toolbar = Snelwerkbalk
 view-shortcut-tab-manager = Tabbladbeheer
+view-shortcut-document-tab = Documenttabblad 1 tot 9
 view-shortcut-cycle-tabs = Door recente tabbladen bladeren
 view-shortcut-delete-features = Geselecteerde features verwijderen
 view-shortcut-fillet = Afronden
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = Geselecteerde features in een nieuwe map plaatsen
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Gebruiken
+sketch-tool-intersection = Doorsnijding
 sketch-tool-line = Lijn
 sketch-tool-midpoint-line = Lijn vanuit middelpunt
 sketch-tool-corner-rectangle = Rechthoek vanuit hoek
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = Uiterlijk van schets bewerken…
 view-ctx-curve-appearance = Uiterlijk van curve bewerken…
 view-ctx-hide-planes = Werkvlakken verbergen
 view-ctx-show-planes = Werkvlakken weergeven
+view-ctx-show-all-planes = Alle werkvlakken weergeven
+view-ctx-hide-all-planes = Alle werkvlakken verbergen
 sketch-menu-confirm-named = { $name } bevestigen
 sketch-menu-copy = Schets kopiëren
 sketch-menu-show-all = Alles weergeven
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = Laatste foutloze toestand van { $name } bewerken…
 sketch-constraint-not-applicable = { $constraint } is niet van toepassing op de selectie
 sketch-normal-pick-line-first = Kies eerst een lijn en dan het werkvlak
 sketch-normal-plane-parallel = Normaal: het werkvlak is evenwijdig aan de schets
+sketch-plane-parallel = Het werkvlak is evenwijdig aan de schets
 sketch-glyph-select-geometry = Geometrie selecteren
 sketch-glyph-hide = Beperkingen verbergen
 sketch-glyph-escape = Beperking afbreken
@@ -1765,6 +1772,8 @@ model-sweep-curves = Randen en schetscurven voor sweep
 model-sweep-regions = Vlakken en schetsgebieden voor sweep
 model-sweep-path = Sweeppad
 model-loft-profiles = Profielen
+model-loft-path = Pad
+model-loft-path-field = Loftpad
 model-loft-end-conditions = Eindvoorwaarden
 model-loft-start-condition = Voorwaarde beginprofiel
 model-loft-start-direction = Beginrichting
@@ -2073,12 +2082,14 @@ model-measure-empty = Selecteer entiteiten om te meten
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Overschrijven
+model-mass-override-tip = Een ingevoerde massa gebruiken in plaats van die van de materialen
 model-mass-inertia-heading = Massatraagheidsmomenten ({ $units })
 model-mass-title = Massa- en doorsnede-eigenschappen
 model-mass-faces = Te meten vlakken
 model-mass-centroid = Zwaartepunt
 model-mass-reference-frame = Connector voor referentiestelsel
 model-mass-show-variance = Rekenafwijking weergeven
+model-mass-variance-unsupported = Nog niet ondersteund door de kernel
 model-mass = Massa
 model-mass-unit = Massa-eenheid
 model-mass-volume = Volume

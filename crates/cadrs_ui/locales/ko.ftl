@@ -253,6 +253,7 @@ ui-text-dialog-characters = { $count }/{ $max }자
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = 새 변수…
+ui-value-list-forget = 추천 목록에서 제거
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = 작업 공간
@@ -852,6 +853,7 @@ shell-doc-flat-sketch = 전개도에 새 스케치
 shell-doc-flat-export = 전개도를 DXF/DWG로 내보내기…
 shell-doc-add-to-folder = 선택 항목을 폴더에 추가…
 shell-doc-show-all-sketches = 모든 스케치 표시
+shell-doc-hide-all-sketches = 모든 스케치 숨기기
 shell-doc-section-view-ellipsis = 단면도…
 shell-doc-dynamic-suppression = 동적 억제
 shell-doc-suppress-by-variable = 변수로 억제…
@@ -1233,6 +1235,7 @@ view-shortcut-search-tools = 도구 검색
 view-shortcut-look-here = 여기 보기: 공유 문서의 모든 사람에게 위치를 알립니다
 view-shortcut-shortcut-toolbar = 바로 가기 도구 모음
 view-shortcut-tab-manager = 탭 관리자
+view-shortcut-document-tab = 문서 탭 1~9
 view-shortcut-cycle-tabs = 최근 탭 순환
 view-shortcut-delete-features = 선택한 피처 삭제
 view-shortcut-fillet = 필렛
@@ -1295,6 +1298,7 @@ view-shortcut-new-folder = 선택한 피처를 새 폴더에 넣기
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = 사용
+sketch-tool-intersection = 교차
 sketch-tool-line = 선
 sketch-tool-midpoint-line = 중간점 선
 sketch-tool-corner-rectangle = 코너 사각형
@@ -1453,6 +1457,8 @@ view-ctx-sketch-appearance = 스케치 외관 편집…
 view-ctx-curve-appearance = 곡선 외관 편집…
 view-ctx-hide-planes = 평면 숨기기
 view-ctx-show-planes = 평면 표시
+view-ctx-show-all-planes = 모든 평면 표시
+view-ctx-hide-all-planes = 모든 평면 숨기기
 sketch-menu-confirm-named = { $name } 확인
 sketch-menu-copy = 스케치 복사
 sketch-menu-show-all = 모두 표시
@@ -1472,6 +1478,7 @@ view-repair-edit-healthy = { $name }의 정상 시점 편집…
 sketch-constraint-not-applicable = { $constraint } 구속조건을 선택 항목에 적용할 수 없습니다
 sketch-normal-pick-line-first = 먼저 선을 선택한 다음 평면을 선택하세요
 sketch-normal-plane-parallel = 법선: 평면이 스케치와 평행합니다
+sketch-plane-parallel = 평면이 스케치와 평행합니다
 sketch-glyph-select-geometry = 형상 선택
 sketch-glyph-hide = 구속조건 숨기기
 sketch-glyph-escape = 구속조건 종료
@@ -1765,6 +1772,8 @@ model-sweep-curves = 스윕할 모서리 및 스케치 곡선
 model-sweep-regions = 스윕할 면 및 스케치 영역
 model-sweep-path = 스윕 경로
 model-loft-profiles = 프로파일
+model-loft-path = 경로
+model-loft-path-field = 로프트 경로
 model-loft-end-conditions = 끝 조건
 model-loft-start-condition = 시작 프로파일 조건
 model-loft-start-direction = 시작 방향
@@ -2073,12 +2082,14 @@ model-measure-empty = 측정할 요소를 선택하세요
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = 재정의
+model-mass-override-tip = 재료 대신 입력한 질량 사용
 model-mass-inertia-heading = 질량 관성 모멘트 ({ $units })
 model-mass-title = 질량 및 단면 속성
 model-mass-faces = 측정할 면
 model-mass-centroid = 도심
 model-mass-reference-frame = 기준 좌표계용 커넥터
 model-mass-show-variance = 계산 편차 표시
+model-mass-variance-unsupported = 커널에서 아직 지원하지 않음
 model-mass = 질량
 model-mass-unit = 질량 단위
 model-mass-volume = 부피
