@@ -50,8 +50,15 @@ pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
             x.body, x.op, x.control, x.merge_all, x.thin.mid_plane, x.thin.flip_wall
         ),
         FeatureKind::Loft(x) => format!(
-            "loft {:?} {:?} {:?} {:?} {} {} {}",
-            x.body, x.op, x.start, x.end, x.merge_all, x.thin.mid_plane, x.thin.flip_wall
+            "loft {:?} {:?} {:?} {:?} {} {} {} {}",
+            x.body,
+            x.op,
+            x.start,
+            x.end,
+            x.merge_all,
+            x.thin.mid_plane,
+            x.thin.flip_wall,
+            x.use_path
         ),
         FeatureKind::Split(x) => format!(
             "split {:?} {} {} {}",
@@ -944,6 +951,7 @@ pub(crate) fn is_checkbox(name: &str) -> bool {
             | "plane-flip-alignment-checkbox"
             | "sweep-merge-all-checkbox"
             | "loft-merge-all-checkbox"
+            | "loft-path-checkbox"
             | "sweep-mid-plane-checkbox"
             | "loft-mid-plane-checkbox"
             | "split-keep-tools-checkbox"

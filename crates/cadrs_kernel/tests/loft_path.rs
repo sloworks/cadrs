@@ -140,3 +140,38 @@ fn profiles_must_follow_the_path_in_order() {
     );
     assert!(k.loft_path(&mixed, &bend()).is_err());
 }
+
+/// Two equal circles along an S of two quarter arcs (it turns one way, then back): the tube
+/// keeps its section through the inflection.
+#[test]
+fn equal_circles_along_an_s_make_a_tube() {
+    let mut k = NativeKernel::new();
+    let r = 5.0;
+    let arc = |cx: f64, cz: f64, a: f64, sweep: f64| PathCurve::Sketch {
+        plane: front(),
+        curve: Curve2::Arc {
+            center: Point2::new(cx, cz),
+            radius: 20.0,
+            start_angle: a,
+            sweep,
+            source: None,
+        },
+    };
+    let path = vec![
+        arc(20.0, 0.0, FRAC_PI_2, FRAC_PI_2),
+        arc(20.0, 40.0, -FRAC_PI_2, FRAC_PI_2),
+    ];
+    let top = Plane {
+        origin: Point3::new(40.0, 0.0, 40.0),
+        ..Plane::top()
+    };
+    let s = spec(
+        BodyKind::Solid,
+        vec![circle(Plane::top(), r), circle(top, r)],
+    );
+    let b = k.loft_path(&s, &path).unwrap().bodies[0];
+    sound(&k, b);
+    let v = k.mass_properties(b).unwrap().volume;
+    let want = PI * r * r * (PI * 20.0);
+    assert!((v - want).abs() < 0.01 * want, "volume {v}, want {want}");
+}
