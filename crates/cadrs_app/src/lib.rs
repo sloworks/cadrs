@@ -54,6 +54,7 @@ pub mod feature_menu;
 pub mod file_drop;
 pub mod flat_export_dialog;
 pub mod flat_ui;
+pub mod frame_library;
 pub mod frame_profile;
 pub mod frame_stats;
 pub mod frame_ui;
