@@ -99,6 +99,14 @@ An earlier cadrs in the session drops the studio content it doesn't know; `cadrs
 - **Known:** a file with the new content is written as version 6, which an earlier cadrs refuses
   to open.
 
+### ☐ A Plane on a 3D sketch follows its curves by index
+`PlaneEntity::Sketch3dCurve` and `Sketch3dPoint` name a curve by its place in the sketch's list:
+deleting an earlier curve moves the plane onto another one (or loses it).
+
+- **Wanted:** a plane keeps to the curve and point it was made on while the sketch is edited.
+- **Known:** the 3D sketch has no ids for its curves; its surfaces (`Sketch3dPanel::sides`) refer
+  to them the same way, and `Sketch3dFeature::remove_curve` renumbers those.
+
 ### ☐ A picked Plane feature is placed with the suppressed features built
 `cadrs_core::parts::plane_feature_ref` rebuilds the list it is handed, and four dialogs hand it
 `Element::features()`, suppressed and rolled-back features included.
