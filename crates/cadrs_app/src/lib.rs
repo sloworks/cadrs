@@ -117,6 +117,7 @@ pub mod pattern;
 pub mod pattern_dialog;
 pub mod picture;
 pub mod plane_display;
+pub mod popup_toolbar;
 mod preferences_dialog;
 pub mod preferences_ui;
 pub mod properties_dialog;
@@ -1144,6 +1145,7 @@ impl Plugin for CadrsAppPlugin {
                 assembly::AssemblyPlugin,
                 properties_dialog::PropertiesDialogPlugin,
             ))
+            .add_plugins(popup_toolbar::PopupToolbarPlugin)
             .add_plugins((
                 linked::LinkedPlugin,
                 reference_manager::ReferenceManagerPlugin,
