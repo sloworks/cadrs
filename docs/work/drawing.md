@@ -8,6 +8,13 @@ A view shows an exploded view or a named position (`cadrs_drawing::view::Arrange
 the trail lines the assembly draws (`cadrs_core::assembly::explode::trails`; nothing in
 `cadrs_drawing` or `cadrs_app_drawing` reads them).
 
+### ☐ A placed view's orientation can't be changed to a named view
+The Insert view card picks a model's named view; a placed view's **Properties** has no orientation.
+
+- **Wanted:** pick a standard orientation or a named view for a placed base view.
+- **Known:** projected and auxiliary children store their own frames (`View::frame`), so they
+  would need folding again from the new parent frame (`fold_frame`).
+
 ### ☐ An assembly's section hatches every part alike (#267)
 It also cuts screws and shafts, and a shaded view's section is drawn as lines: the issue's comment
 of 2026-12-02, with no hatch commit since `d43a45f9` (not verified).
