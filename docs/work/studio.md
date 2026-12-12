@@ -67,6 +67,22 @@ A part's is kept for that configuration alone (#490).
 
 - **Wanted:** one rule for both.
 
+### ◐ Instance patterns lack a second direction, subassembly seeds and live part patterns
+The toolbar's Linear, Circular and Pattern driven pattern (`assembly::pattern`) copy part
+instances along one direction, about one axis, or onto a Part Studio pattern's instances.
+
+- **Wanted:** a second direction (Linear) and Centered; seeds that are subassemblies or rigid
+  Part Studio instances; a pattern-driven pattern that follows its part's pattern when the part
+  changes; Mirror of instances (upstream #755); a Curve pattern of instances.
+- **Known:** a pattern-driven pattern stores its part pattern's motions
+  (`PatternSource::motions`) when made or edited: a changed count or spacing in the part shows
+  after Edit… and ✓. Copies are tied to their seed by Fastened mates for the solver
+  (`pattern::expand`) and put back exactly on the pattern after each placement
+  (`structure::place_in` → `pattern::follow`). The Instances list groups copies under a row with
+  Replicate's icon; the Pattern driven button uses the `sketch-pattern` icon.
+- **Open:** which part-pattern options of upstream #815 (extent, gap lists, up to a reference,
+  curve start, skip one member) the person wants first.
+
 ## The list and the node view
 
 ### ◐ One list for parts and instances, with folders across both
