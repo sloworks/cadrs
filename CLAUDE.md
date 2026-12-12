@@ -56,6 +56,9 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   `is_file`, `is_dir`, not `Path`'s), tells the time with `web_time`, and starts threads with
   `cadrs_core::background::spawn` (inline in a page); kernel jobs run inline there. CI's
   "Check (browser)" job compiles it.
+- A build knows its git branch and commit (`crates/cadrs/build.rs` → `cadrs_app::build_info`):
+  the app menu, crash reports and `cadrs --version` say `0.2.11 (main 53928d6e1a)`.
+  `CADRS_BUILD_BRANCH` and `CADRS_BUILD_COMMIT` override what git says (the release builds).
 - Release: bump `version` in the root `Cargo.toml`, write `tools/release/notes/v<version>.md`,
   then push the tag `v<version>`; `.github/workflows/release.yml` builds the Linux and Windows
   archives and the macOS disk images (Apple silicon and Intel, one each, ad-hoc signed; only on GitHub's macOS runner),
@@ -75,7 +78,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   Bevy's defaults to compare (`cadrs_harness::default_plugins`).
 - Crash reports: a person's runs log to `<data dir>/logs/` and keep crash reports in `crashes/`;
   the next start offers to report one (`cadrs_app::crash`). `CADRS_CRASH=panic|abort` crashes
-  a run to try them.
+  a run to try them; `CADRS_CRASH=gpu-memory` runs the renderer out of memory, which closes the
+  app with a message and no report (`cadrs_app::gpu_trouble`), `render-panic` only panics there.
 - App debugging: `CADRS_SLOW_FRAMES=<ms>` logs every frame slower than that with its slowest
   systems (`cadrs_app::debug_tools`; add further env-switched aids there). `CADRS_NO_VSYNC=1`
   shows a frame's real cost; `CADRS_UI_CHANGES=1` names the UI nodes that change every frame
