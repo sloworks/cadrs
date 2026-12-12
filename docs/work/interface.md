@@ -25,3 +25,17 @@ keeps the tab only while the document is open).
   alone, like the feature list's split (`FeatureSplit`).
 - **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
   preferences, as the tabs' arrangement is (default: beside the preferences).
+
+### ☐ Copying several documents, a folder or a pasted tab keeps part numbers without asking
+The documents page's **Copy…** on one document and a tab's **Duplicate** ask whether to give the
+copies new part numbers (`cadrs_app::copy_part_numbers`); copying a selection of documents,
+**Copy folder…** and pasting a copied tab don't, so the copies silently duplicate the numbers.
+
+- **Wanted:** the same choice (new numbers, or keep with the duplicates warning) on those copies.
+- **Done when:** a test copies a folder whose document has a numbered part, chooses new numbers,
+  and the copy's part number differs from the original's.
+- **Known:** `landing_organize::copy_items` copies without a dialog for a selection; the choice is
+  `copy_part_numbers::spawn_choice` / `renumber_chosen`, the renumbering `renumber_stored`.
+  Numbers kept per configuration (`Configuration::part_properties`) are not renumbered.
+- **Open:** whether a multi-copy gets a dialog of its own (default: yes, only when a document in
+  it has part numbers).
