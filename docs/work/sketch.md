@@ -30,3 +30,11 @@ the sketch back and the view stays, so the plane can be edge-on until `N` is pre
 (`scenarios/sketch_connector_undo.ron` presses it).
 
 - **Open:** whether undo should turn the view back; today it never moves the view.
+
+### ☐ Sketches made before hidden references still show their used edges as construction
+A constraint or dimension to a part edge, or a drawing tool snapped to one, keeps what it uses
+as a hidden reference (`Sketch::references`); sketches saved before that keep theirs as visible
+dashed construction curves with a link glyph.
+
+- **Wanted:** those turned into hidden references when nothing but constraints uses them.
+- **Open:** whether to do it on open (it changes the file) or with a command.
