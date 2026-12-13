@@ -16,7 +16,7 @@ impl Plugin for NativeDocumentPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(activate)
             .add_observer(submit)
-            .add_systems(Update, folder_picked);
+            .add_systems(Update, (folder_picked, finish_products));
     }
 }
 /// The open export dialog; `product`: the Part Studio it publishes as a product package.
@@ -214,9 +214,72 @@ fn export(world: &mut World) {
     // document as it is now (issue #232: a document exported before it was ever closed had the
     // placeholder).
     close(world);
-    crate::thumbnail::then(world, move |world| {
-        write_package(world, &base, &folder, product)
+    crate::thumbnail::then(world, move |world| match product {
+        Some(studio) => start_product(world, base, folder, studio),
+        None => write_package(world, &base, &folder, None, &[]),
     });
+}
+
+/// A product package waiting for its combinations to be pre-built on the rebuild worker.
+#[derive(Component)]
+struct RunningProduct {
+    pending:
+        cadrs_core::rebuild::PendingJob<Result<Vec<cadrs_core::product_package::Prebuilt>, String>>,
+    base: String,
+    folder: String,
+    studio: cadrs_core::ElementId,
+}
+
+/// Pre-builds `studio`'s combinations, then writes its package ([`finish_products`]); with too
+/// many combinations, writes it without them and says so.
+fn start_product(world: &mut World, base: String, folder: String, studio: cadrs_core::ElementId) {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return;
+    };
+    match cadrs_core::product_package::prebuild_job(&doc.doc, studio) {
+        Ok(pending) => {
+            notify(world, Notification::info(tr("io-product-prebuilding")));
+            world.spawn((
+                RunningProduct {
+                    pending,
+                    base,
+                    folder,
+                    studio,
+                },
+                DespawnOnExit(AppState::Document),
+            ));
+        }
+        Err(why) => {
+            notify(
+                world,
+                Notification::warning(tr_with("io-product-not-prebuilt", &[("error", &why)])),
+            );
+            write_package(world, &base, &folder, Some(studio), &[]);
+        }
+    }
+}
+
+fn finish_products(world: &mut World) {
+    let mut q = world.query::<(Entity, &RunningProduct)>();
+    let done: Vec<_> = q
+        .iter(world)
+        .filter_map(|(e, run)| run.pending.poll().map(|r| (e, r)))
+        .collect();
+    for (e, result) in done {
+        let Some(run) = world.entity_mut(e).take::<RunningProduct>() else {
+            continue;
+        };
+        world.despawn(e);
+        match result.unwrap_or_else(|| Err(tr("io-kernel-stopped"))) {
+            Ok(prebuilt) => {
+                write_package(world, &run.base, &run.folder, Some(run.studio), &prebuilt)
+            }
+            Err(why) => notify(
+                world,
+                Notification::warning(tr_with("io-export-failed", &[("error", &why)])),
+            ),
+        }
+    }
 }
 
 /// Writes the open document's package into `folder` as `<base>.cadrs` (or, with `product`, that
@@ -226,6 +289,7 @@ fn write_package(
     base: &str,
     folder: &str,
     product: Option<cadrs_core::ElementId>,
+    prebuilt: &[cadrs_core::product_package::Prebuilt],
 ) {
     let ext = match product {
         Some(_) => cadrs_core::product_package::EXTENSION,
@@ -247,7 +311,7 @@ fn write_package(
     });
     let store = &world.resource::<DocumentStore>().0;
     let result = match product {
-        Some(studio) => cadrs_core::product_package::pack(&doc.doc, &meta, store, studio)
+        Some(studio) => cadrs_core::product_package::pack(&doc.doc, &meta, store, studio, prebuilt)
             .and_then(|bytes| cadrs_core::native::write_new(&path, &bytes)),
         None => cadrs_core::native::export(&path, &doc.doc, &meta, store),
     };

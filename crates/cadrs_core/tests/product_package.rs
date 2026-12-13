@@ -21,7 +21,7 @@ fn package_lists_inputs_and_carries_the_model() {
     store.create(&doc, &meta).unwrap();
     assert_eq!(product_package::studios(&doc).len(), 1);
 
-    let bytes = product_package::pack(&doc, &meta, &store, studio).unwrap();
+    let bytes = product_package::pack(&doc, &meta, &store, studio, &[]).unwrap();
     let package = product_package::unpack(&bytes).unwrap();
     let m = &package.manifest;
     assert_eq!((m.format.as_str(), m.version), ("cadrs-product", 1));
@@ -74,4 +74,92 @@ fn newer_or_foreign_packages_are_refused() {
     let bytes = zip.finish().unwrap().into_inner();
     let err = product_package::unpack(&bytes).err().unwrap();
     assert!(err.contains("newer"), "{err}");
+}
+
+/// The plate of `samples::with_hole` (60 × 40 with a Ø16 hole) with a "Size" List setting its
+/// depth (Thin 10 mm, Thick 20 mm) and a "Marked" Checkbox: four combinations.
+#[cfg(feature = "brep")]
+#[test]
+fn every_combination_is_prebuilt_with_its_model_and_bom() {
+    use cadrs_core::configuration::{
+        CellValue, ConfigureParameter, EditConfiguration, InputValue, ParamTarget,
+    };
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole::{self as wh, HOLE_VOLUME, PLATE};
+
+    let mut doc = Document::new("Plates");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Size", &["Thin", "Thick"]));
+    config.inputs.push(ConfigInput::checkbox("Marked", false));
+    let size = config.inputs[0].id;
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit configuration".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    h.execute(
+        &mut doc,
+        &ConfigureParameter {
+            element: el,
+            input: size,
+            target: ParamTarget::Field {
+                feature: PLATE,
+                label: "Depth".into(),
+                occurrence: 0,
+            },
+            name: None,
+        },
+    )
+    .unwrap();
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config.input_mut(size).unwrap().params[0].values[1] = CellValue::Expr("20 mm".into());
+    edit(&mut doc, &mut h, config);
+
+    let combos = product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+    assert_eq!(combos.len(), 4);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built =
+        product_package::prebuild(&mut r, doc.element(el).unwrap(), &doc.units, &combos).unwrap();
+    let area = 60.0 * 40.0;
+    let volumes: Vec<f64> = built
+        .iter()
+        .map(|b| b.combination.bom.iter().filter_map(|row| row.volume).sum())
+        .collect();
+    for (v, want) in volumes.iter().zip([10.0, 10.0, 20.0, 20.0]) {
+        assert!(
+            (v - (area * want - HOLE_VOLUME)).abs() < 1e-3,
+            "{volumes:?}"
+        );
+    }
+    assert!(cadrs_core::glb::read(&built[0].glb).is_ok());
+    let thick = &built[2].combination;
+    let InputValue::Row(row) = combos[2].get(size).unwrap().clone() else {
+        panic!()
+    };
+    assert_eq!(thick.values[&size.to_string()], row.to_string());
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("store"));
+    let meta = DocumentMeta::new("author", 100);
+    store.create(&doc, &meta).unwrap();
+    let bytes = product_package::pack(&doc, &meta, &store, el, &built).unwrap();
+    let package = product_package::unpack(&bytes).unwrap();
+    assert_eq!(package.manifest.combinations.len(), 4);
+    assert_eq!(package.models.len(), 4);
+    assert_eq!(
+        package.manifest.combinations[3].model,
+        "combinations/c004.glb"
+    );
 }

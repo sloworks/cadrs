@@ -16,16 +16,14 @@ The format: [`docs/product-package.md`](../product-package.md). Code:
 - **Wanted:** the configuration's rules (#850's ordered, named conditions and effects) as JSON.
 - **Open:** the JSON shape, set when #850's rules exist.
 
-### ☐ Pre-built combinations (GLB + BOM)
-The CPQ's first product shows a model per combination built in CADrs ahead of time (plan's
-option B); the package carries only the model.
+### ☐ Pre-building takes as long as every rebuild together
+Publishing rebuilds and meshes each combination in turn on the rebuild worker; no time measured
+on a real product yet.
 
-- **Wanted:** `combinations/<key>/model.glb` and `bom.json` (part names, part numbers, materials,
-  masses) for every combination of List, Checkbox and allowed-value inputs, with a cap on the count.
-- **Open:** the cap (default 200); a Value input without allowed values blocks pre-building.
-
-### ☐ Configured part properties in the package
-Part numbers and descriptions set per configuration are only inside `model.cadrs`.
+- **Known:** cap 200 combinations (`MAX_COMBINATIONS`); a Value input without allowed values is
+  pre-built at its default only. A studio with instances builds its instances in their own
+  default configurations (`generate`, no `child_of`).
+- **Open:** whether to pre-build only some combinations, or cache them between publishes.
 
 ### ☐ Pick the Part Studio to publish
 The dialog publishes the active tab if configured, else the first configured Part Studio.
