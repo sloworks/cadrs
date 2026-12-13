@@ -415,6 +415,18 @@ fn scenario_studio_configure_instance() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_properties() {
+    run_scenario("studio_configure_properties");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_cnc_router() {
+    run_scenario("studio_configure_cnc_router");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_sketch_drag() {
     run_scenario("studio_sketch_drag");
 }
@@ -509,6 +521,13 @@ fn scenario_sketch_create_on_top() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_create_on_front() {
     run_scenario("sketch_create_on_front");
+}
+
+/// #673: the view turns square to a sketch's plane when it gets one or is opened again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_square() {
+    run_scenario("sketch_view_square");
 }
 
 #[test]
@@ -623,6 +642,12 @@ fn scenario_keyboard_shortcuts() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_preferences_scroll() {
     run_scenario("preferences_scroll");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_curve_feature_pick() {
+    run_scenario("curve_feature_pick");
 }
 
 #[test]
@@ -752,6 +777,12 @@ fn scenario_course_ps1_whole_sketch() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps2_parts_list() {
     run_scenario("course_ps2_parts_list");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_extrude_add_skips_hidden() {
+    run_scenario("extrude_add_skips_hidden");
 }
 
 // T3: entity tools (one scenario per lesson).
@@ -978,6 +1009,12 @@ fn scenario_sketch_pattern() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_variable() {
+    run_scenario("sketch_pattern_variable");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_centered() {
     run_scenario("sketch_pattern_centered");
 }
@@ -992,6 +1029,12 @@ fn scenario_sketch_pattern_part_edge() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_constrain_to_other_sketch() {
     run_scenario("constrain_to_other_sketch");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_intersection_planes() {
+    run_scenario("sketch_intersection_planes");
 }
 
 #[test]
@@ -1107,6 +1150,12 @@ fn scenario_course_s17_trim() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s17_trim_drag() {
     run_scenario("course_s17_trim_drag");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_extrude_shortcut() {
+    run_scenario("sketch_extrude_shortcut");
 }
 
 #[test]
@@ -1334,6 +1383,12 @@ fn scenario_course_ps13_rollback_final() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_toolbar_labels() {
     run_scenario("toolbar_labels");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_tab_per_studio() {
+    run_scenario("toolbar_tab_per_studio");
 }
 
 #[test]
@@ -1581,6 +1636,13 @@ fn scenario_course_insp_feature_menu() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_suppress_by_variable() {
     run_scenario("course_insp_suppress_by_variable");
+}
+
+// #216: Show all planes, Hide all planes, Hide all sketches.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_all_planes_and_sketches_visibility() {
+    run_scenario("all_planes_and_sketches_visibility");
 }
 
 #[test]
@@ -1952,6 +2014,13 @@ fn scenario_derived_import_file() {
     run_scenario("derived_import_file");
 }
 
+// Issue #647: a location picked from another Derived feature's mate connectors.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_derived_on_derived_connector() {
+    run_scenario("derived_on_derived_connector");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_drawing_import_file() {
@@ -1976,6 +2045,13 @@ fn scenario_course_td_documents_import() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_td_tab_folders() {
     run_scenario("course_td_tab_folders");
+}
+
+// #669: Ctrl+1 to Ctrl+9 open the tab bar's tabs.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_tab_shortcuts() {
+    run_scenario("tab_shortcuts");
 }
 
 #[test]
@@ -2055,6 +2131,18 @@ fn scenario_course_asm_bom() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_bom_template() {
     run_scenario("course_asm_bom_template");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect() {
+    run_scenario("mate_connector_preselect");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect_assembly() {
+    run_scenario("mate_connector_preselect_assembly");
 }
 
 #[test]
@@ -3246,4 +3334,11 @@ fn scenario_public_link() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_public_documents_phone() {
     run_scenario("public_documents_phone");
+}
+
+// Issue 687: the dialog of a start on a software renderer names it and says what to do.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_software_gpu_dialog() {
+    run_scenario("software_gpu_dialog");
 }

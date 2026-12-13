@@ -110,6 +110,27 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
         .collect();
     let tol = tol::REL_POINT * (1.0 + (hi - lo).norm());
     let meets = |v: usize, q: P2| ends.iter().any(|(w, p)| *w == v && (p - q).norm() <= tol);
+    // The outer loop as a polygon, where it closes in (u, v) (a band's runs on a turn).
+    let outer: Vec<P2> = loops[0]
+        .iter()
+        .flat_map(|a| (0..16).map(move |i| a.uv_at(i as f64 / 16.0)))
+        .collect();
+    let closes = loops[0]
+        .first()
+        .zip(loops[0].last())
+        .is_some_and(|(a, z)| (a.uv_at(0.0) - z.uv_at(1.0)).norm() <= tol);
+    let within_outer = |q: P2| {
+        closes
+            && (0..outer.len())
+                .filter(|&i| {
+                    let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
+                    (a.y > q.y) != (b.y > q.y)
+                        && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                })
+                .count()
+                % 2
+                == 1
+    };
     let mut placed: Vec<Option<Arc>> = cuts
         .iter()
         .map(|c| {
@@ -160,11 +181,13 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
                 within(q.x, lo.x, hi.x, periods[0].is_some())
                     && within(q.y, lo.y, hi.y, periods[1].is_some())
             };
-            let mut best_in = false;
+            // (Then the one keeping it inside the outer loop itself, whose range is wider than
+            // a turn where the face reaches past its seam's line beside the seam's end.)
+            let mut best_in = (false, false);
             for d in shifts {
                 let n = usize::from(meets(c.v[0], s + d)) + usize::from(meets(c.v[1], e + d));
-                let i = inside(d);
-                if best.is_none_or(|(bn, _, _)| n > bn || (n == bn && i && !best_in)) {
+                let i = (inside(d), inside(d) && within_outer(m + d));
+                if best.is_none_or(|(bn, _, _)| n > bn || (n == bn && i > best_in)) {
                     best = Some((n, d.x, d.y));
                     best_in = i;
                 }
@@ -230,6 +253,16 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
 pub struct SplitResult {
     /// Each face: loops of arcs, outer first.
     pub faces: Vec<Vec<Vec<Arc>>>,
+}
+
+thread_local! {
+    /// Set by a caller around one call of [`split_face`] to have its walk printed.
+    pub(crate) static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the split's walk is printed: `CADRS_SPLIT_DEBUG` for every call, [`SHOWN`] for one.
+fn shown() -> bool {
+    super::env_flag!("CADRS_SPLIT_DEBUG") || SHOWN.with(|s| s.get())
 }
 
 /// Splits the region bounded by `boundary` (loops of arcs, as the face has them) by `cuts`
@@ -435,7 +468,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
             break;
         }
     }
-    if super::env_flag!("CADRS_SPLIT_DEBUG") {
+    if shown() {
         for (k, a) in arcs.iter().enumerate() {
             eprintln!(
                 "arc {k}: edge {} fwd {} cut {} alive {} nodes {:?} uv {:?} -> {:?}",
@@ -464,6 +497,15 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     };
     let mut scale = vec![f64::INFINITY; nodes.len()];
     let lengths: Vec<f64> = arcs.iter().map(length).collect();
+    // A boundary arc with no length, both its ends one node (a swept cell's side shrunk to a
+    // point), is no way on: with no direction it is the sharpest turn at its node, taken
+    // again from itself, and the piece through that node was lost (a torus's sweep: 16 mm²
+    // of it).
+    for k in 0..arcs.len() {
+        if !arcs[k].cut && ends[k][0] == ends[k][1] && lengths[k] <= ntol {
+            alive[k] = false;
+        }
+    }
     for (k, &l) in lengths.iter().enumerate() {
         if alive[k] {
             for n in ends[k] {
@@ -580,11 +622,32 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     // Directions closer than this (radians) are told apart further along (the arcs tangent,
     // their first steps within the p-curves' own error of each other).
     const TANGENT: f64 = 1e-4;
+    // At a node whose shortest arc is under a millimetre the first step is so short that the
+    // p-curves' own error turns it by more than that: a tie there is as wide as that error.
+    const WIDEST_TIE: f64 = 0.1;
+    let tie_at = |n: usize| -> f64 {
+        let step = scale[n] * FIRST_STEP;
+        if step.is_finite() && step > ntol {
+            (tol::CONFUSION / step).clamp(TANGENT, WIDEST_TIE)
+        } else {
+            TANGENT
+        }
+    };
     let next = |k: usize| -> Option<usize> {
         let n = ends[k][1];
+        let tie = tie_at(n);
         let din = arr[k];
+        // A cut lies within the face: from the boundary the way on is a cut wherever one
+        // leaves, though a cut that leaves a corner beside the boundary may read as outside
+        // it (a sliver's tip, the two a hundredth of a radian apart).
+        let cuts_only = !arcs[k].cut
+            && out_at[n].iter().filter(|&&c| !arcs[c].cut).count() == 1
+            && out_at[n].iter().any(|&c| arcs[c].cut);
         let mut best: Option<(f64, f64, usize)> = None;
         for &c in &out_at[n] {
+            if cuts_only && !arcs[c].cut {
+                continue;
+            }
             let d = dep[c];
             // Turning angle from the incoming direction, in (−π, π]; the reverse is π.
             let mut ang = cross2(&din, &d).atan2(din.dot(&d));
@@ -602,16 +665,16 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                 ang = -10.0; // only if nothing else
             }
             let key = (ang, ang2);
-            if super::env_flag!("CADRS_SPLIT_DEBUG") && out_at[n].len() > 1 {
+            if shown() && out_at[n].len() > 1 {
                 let at = arcs[k].uv_at(1.0);
                 eprintln!(
                     "split: at ({:.5}, {:.5}) from arc {k} (edge {}, in {:?}): arc {c} (edge {}) dep {:?} turns {ang:.4} ({ang2:.4})",
                     at.x, at.y, arcs[k].edge, din, arcs[c].edge, d
                 );
             }
-            if best.is_none_or(|(a, b, _)| {
-                key.0 > a + TANGENT || ((key.0 - a).abs() <= TANGENT && key.1 > b)
-            }) {
+            if best
+                .is_none_or(|(a, b, _)| key.0 > a + tie || ((key.0 - a).abs() <= tie && key.1 > b))
+            {
                 best = Some((key.0, key.1, c));
             }
         }
@@ -629,7 +692,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let mut ok = true;
         loop {
             let Some(nx) = next(cur) else {
-                if super::env_flag!("CADRS_SPLIT_DEBUG") {
+                if shown() {
                     eprintln!(
                         "split: a loop from arc {s} stops at arc {cur} (edge {}, end node {}): nothing to go on along",
                         arcs[cur].edge, ends[cur][1]
@@ -642,7 +705,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                 break;
             }
             if used[nx] {
-                if super::env_flag!("CADRS_SPLIT_DEBUG") {
+                if shown() {
                     eprintln!(
                         "split: a loop from arc {s} runs into arc {nx} (edge {}), used already, after {:?}",
                         arcs[nx].edge, lp
@@ -744,7 +807,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
             faces[i].push(lp.iter().map(|&k| arcs[k].clone()).collect());
         }
     }
-    if super::env_flag!("CADRS_SPLIT_DEBUG") {
+    if shown() {
         for (i, f) in faces.iter().enumerate() {
             eprintln!(
                 "split face {i}: {:?}",

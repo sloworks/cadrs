@@ -107,6 +107,8 @@ Usage:
   cadrs --install
       Installs this build for the current user, with a launcher entry (Linux, macOS, Windows;
       `cargo install-local`).
+  cadrs --version
+      Prints the version with the git branch and commit this build is of.
   cadrs --bundle <cadrs.app> [--libraries <dir>]
       Makes the macOS app bundle of this build, as --install would, without installing it (the
       macOS release, tools/release/package.sh).
@@ -118,6 +120,7 @@ Documents live in --data-dir, else $CADRS_DATA_DIR, else the platform data dir
 fn main() -> AppExit {
     // `--jobs N` / `--scenarios a,b` / `--all`: many scenarios in parallel child processes.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    cadrs_app::build_info::set(env!("CADRS_BUILD_BRANCH"), env!("CADRS_BUILD_COMMIT"));
     // The kernel process this executable starts for itself (`cadrs_core::rebuild::process`).
     cadrs_app::register_kernel_tasks();
     if args.first().map(String::as_str) == Some(cadrs_core::rebuild::process::ARG) {
@@ -132,6 +135,10 @@ fn main() -> AppExit {
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{HELP}");
+        return AppExit::Success;
+    }
+    if args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("cadrs {}", cadrs_app::build_info::version());
         return AppExit::Success;
     }
     // `--bundle <app>`: the macOS app bundle of this build (`install.rs`).
@@ -251,6 +258,7 @@ fn main() -> AppExit {
 
     let data_dir = opts.resolved_data_dir_for(scenario.as_ref());
     let scripted = scenario.is_some();
+    let toolbar_tabs = scenario.as_ref().is_some_and(|s| s.toolbar_tabs);
     let mut app = App::new();
     // Ctrl+C, SIGTERM and SIGHUP close the app as its window does (and are not taken for
     // crashes, `cadrs_app::crash`). Bevy's own handler is only installed when the signals are
@@ -422,11 +430,9 @@ fn main() -> AppExit {
             eprintln!("cannot seed documents: {e}");
             return AppExit::from_code(2);
         }
+        // (Its steps click the toolbar's tools: all of them shown, unless it asks for tabs.)
+        app.insert_resource(cadrs_ui::ToolbarFlat(!toolbar_tabs));
         // Wait for every rebuild, so screenshots never show parts from before an edit.
-        // (Its steps click the toolbar's tools: all of them shown, as icons.)
-        app.insert_resource(cadrs_app::preferences_ui::RunToolbarStyle(
-            cadrs_core::preferences::ToolbarStyle::Buttons,
-        ));
         app.insert_resource(AppClock::fixed(SCENARIO_NOW))
             .insert_resource(user)
             .insert_resource(cadrs_app::parts::RebuildBudget(None));

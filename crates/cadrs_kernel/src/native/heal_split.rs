@@ -7,6 +7,8 @@
 //!   direction (`ShapeUpgrade_ShapeDivideClosed`);
 //! - [`split_continuity`]: faces and edges cut where their B-spline is only C0
 //!   (`ShapeUpgrade_ShapeDivideContinuity`);
+//! - [`split_curvature`]: faces and edges cut where their B-spline's second derivative breaks
+//!   (no counterpart in OCCT: the contact set of a sweep asks for it);
 //! - [`split_knots`]: faces and edges cut at every knot of their B-spline (the patches of
 //!   `ShapeUpgrade_ShapeConvertToBezier`).
 //!
@@ -176,6 +178,21 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         (Surface::Extrusion { c: base, d }, Dir::V) => {
             base.transformed(&Affine::translation(d * c))
         }
+        // Its edges on the faces in closed form; a section and any line between, fitted by
+        // the other parameter.
+        (Surface::Swept(_), _) => return iso_curve(&s.as_spline(None), dir, c),
+        (Surface::RollingBall(_), Dir::V) if c == 0.0 || c == 1.0 => s.iso_v(c)?,
+        (Surface::RollingBall(b), Dir::U) => Curve::Nurbs(std::sync::Arc::new(
+            super::sweep_pipe::fit_curve(&|v| b.point(c, v), (0.0, 1.0), 16, tol::REL * b.r())?,
+        )),
+        (Surface::RollingBall(b), Dir::V) => {
+            Curve::Nurbs(std::sync::Arc::new(super::sweep_pipe::fit_curve(
+                &|u| b.point(u, c),
+                (0.0, TAU),
+                16,
+                tol::REL * (b.r() + (b.point(0.0, c) - b.point(PI, c)).norm()),
+            )?))
+        }
         (Surface::Nurbs(n), Dir::U) => {
             let cps: Vec<H> = (0..n.cps[0].len())
                 .map(|j| {
@@ -336,11 +353,80 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
             }
         }
     }
-    // 2. Edges split where they cross (the highest parameter first, so the earlier pieces keep
-    // the edge's index).
-    let mut splits: Vec<(usize, f64)> = hits
+    // 2. The stretches of each iso-line inside the face, by the hits at their ends.
+    let along_of = |h: &Hit| {
+        let mut s = h.along;
+        if per_s {
+            while s < s0 - tol::ROUNDOFF {
+                s += TAU;
+            }
+            while s > s1 + tol::ROUNDOFF {
+                s -= TAU;
+            }
+        }
+        s
+    };
+    // Whether the iso-line from sa to sb lies along the face's boundary, within an edge's
+    // own tolerance of it at each of three points. Such a stretch is no cut and splits no
+    // edge: a curvature break's line wove along a boat's edge of tolerance 2.7e-4 mm, cut
+    // that edge twice 1.7e-5 mm apart, and the body's mesh did not close there.
+    let hugs = |b: &Body, val: f64, sa: f64, sb: f64| {
+        [0.25, 0.5, 0.75].iter().all(|&part| {
+            let s = sa + (sb - sa) * part;
+            let p = match dir {
+                Dir::U => surf.eval(val, s),
+                Dir::V => surf.eval(s, val),
+            };
+            b.faces[fi].loops.iter().flatten().any(|c| {
+                let e = &b.edges[c.edge];
+                !e.degenerate && {
+                    let t = e.curve.closest(&p, e.t[0].min(e.t[1]), e.t[0].max(e.t[1]));
+                    (e.curve.point(t) - p).norm() <= e.tol
+                }
+            })
+        })
+    };
+    let mut stretches: Vec<Vec<(usize, usize, f64, f64)>> = Vec::new();
+    for (k, &val) in values.iter().enumerate() {
+        let mut order: Vec<(f64, usize)> = hits[k]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| (along_of(h), i))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // (Two edges' hits at the vertex they share are one: the one that has the vertex.)
+        order.dedup_by(|x, y| {
+            let same = (x.0 - y.0).abs() <= tol::REL * (1.0 + (s1 - s0));
+            if same && hits[k][y.1].vertex.is_none() {
+                y.1 = x.1;
+            }
+            same
+        });
+        let kept = order
+            .windows(2)
+            .filter_map(|w| {
+                let ((sa, ia), (sb, ib)) = (w[0], w[1]);
+                let mid = 0.5 * (sa + sb);
+                let uv = match dir {
+                    Dir::U => P2::new(val, mid),
+                    Dir::V => P2::new(mid, val),
+                };
+                let within = periodic_candidates(&surf, uv.x, uv.y, &polys)
+                    .into_iter()
+                    // (Strictly inside: a line along the face's boundary is no cut.)
+                    .any(|q| in_face(&polys, &surf, q, 1e-18) == InFace::Inside);
+                (within && !hugs(b, val, sa, sb)).then_some((ia, ib, sa, sb))
+            })
+            .collect();
+        stretches.push(kept);
+    }
+    // 3. Edges split where a stretch ends on them (the highest parameter first, so the
+    // earlier pieces keep the edge's index).
+    let mut splits: Vec<(usize, f64)> = stretches
         .iter()
-        .flatten()
+        .enumerate()
+        .flat_map(|(k, kept)| kept.iter().flat_map(move |s| [(k, s.0), (k, s.1)]))
+        .map(|(k, i)| &hits[k][i])
         .filter(|h| h.vertex.is_none())
         .map(|h| (h.edge, h.t))
         .collect();
@@ -361,45 +447,14 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
                 .map(|x| x.1);
         }
     }
-    // 3. The stretches of each iso-line inside the face: new edges.
-    let face_polys = face_polygons(b, &b.faces[fi]);
+    // 4. The stretches: new edges.
     let mut cuts: Vec<SArc> = Vec::new();
     for (k, &val) in values.iter().enumerate() {
-        let mut pts: Vec<(f64, usize)> = hits[k]
-            .iter()
-            .filter_map(|h| {
-                let mut s = h.along;
-                if per_s {
-                    while s < s0 - tol::ROUNDOFF {
-                        s += TAU;
-                    }
-                    while s > s1 + tol::ROUNDOFF {
-                        s -= TAU;
-                    }
-                }
-                Some((s, h.vertex?))
-            })
-            .collect();
-        pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        pts.dedup_by(|x, y| x.1 == y.1 && (x.0 - y.0).abs() <= tol::REL * (1.0 + (s1 - s0)));
         let curve = iso_curve(&surf, dir, val)?;
-        for w in pts.windows(2) {
-            let ((sa, va), (sb, vb)) = (w[0], w[1]);
-            if sb - sa <= tol::REL * (1.0 + (s1 - s0)) {
+        for &(ia, ib, sa, sb) in &stretches[k] {
+            let (Some(va), Some(vb)) = (hits[k][ia].vertex, hits[k][ib].vertex) else {
                 continue;
-            }
-            let mid = 0.5 * (sa + sb);
-            let uv = match dir {
-                Dir::U => P2::new(val, mid),
-                Dir::V => P2::new(mid, val),
             };
-            if !periodic_candidates(&surf, uv.x, uv.y, &face_polys)
-                .into_iter()
-                // (Strictly inside: a line along the face's boundary is no cut.)
-                .any(|q| in_face(&face_polys, &surf, q, 1e-18) == InFace::Inside)
-            {
-                continue;
-            }
             let pc = match dir {
                 Dir::U => Curve::Line {
                     o: P3::new(val, 0.0, 0.0),
@@ -762,6 +817,376 @@ pub fn split_continuity(b: &mut Body) -> Result<Vec<usize>> {
     })
 }
 
+/// The knots of a B-spline inside (a, b) where its first or second derivative (`ders`, from
+/// the left or the right) breaks: of multiplicity at least its degree less one.
+fn c1_knots(
+    degree: usize,
+    knots: &[f64],
+    a: f64,
+    b: f64,
+    ders: &dyn Fn(f64, bool) -> Vec<(V3, V3)>,
+) -> Vec<f64> {
+    distinct_knots(knots, a, b)
+        .into_iter()
+        .filter(|&k| {
+            let m = knots
+                .iter()
+                .filter(|x| (**x - k).abs() <= tol::REL_FINE * (1.0 + k.abs()))
+                .count();
+            m + 1 >= degree
+                && ders(k, false).iter().zip(&ders(k, true)).any(|(l, r)| {
+                    let breaks =
+                        |l: V3, r: V3| (l - r).norm() > tol::REL_POINT * (l.norm() + r.norm());
+                    breaks(l.0, r.0) || breaks(l.1, r.1)
+                })
+        })
+        .collect()
+}
+
+/// A B-spline curve's first and second derivatives at `t` from the left or the right.
+fn side_ders(n: &NurbsCurve, t: f64, right: bool) -> Vec<(V3, V3)> {
+    let (lo, hi) = n.range();
+    let h = SIDE_STEP * (hi - lo);
+    let s = if right {
+        (t + h).min(hi)
+    } else {
+        (t - h).max(lo)
+    };
+    let d = n.ders2(s);
+    vec![(d.1, d.2)]
+}
+
+/// The u and the v inside `within` across which a surface's second derivative breaks, as
+/// three places along a face's box `at` show it: a B-spline surface's own knots, or those of
+/// the curve an extrusion or a surface of revolution is made of.
+fn curvature_breaks(
+    surf: &Surface,
+    within: ((f64, f64), (f64, f64)),
+    at: ((f64, f64), (f64, f64)),
+) -> (Vec<f64>, Vec<f64>) {
+    let ((a0, a1), (b0, b1)) = within;
+    let ((u0, u1), (v0, v1)) = at;
+    match surf {
+        Surface::Nurbs(n) => {
+            // (A break may vanish at one place along a knot line.)
+            let along = |lo: f64, hi: f64| [0.25, 0.5, 0.75].map(|w| lo + (hi - lo) * w);
+            let du = |u: f64, right: bool| {
+                let h = SIDE_STEP * (u1 - u0).max(tol::DEGENERATE);
+                let s = if right { u + h } else { u - h };
+                along(v0, v1)
+                    .iter()
+                    .map(|&v| {
+                        let d = n.ders2(s, v);
+                        (d[1], d[3])
+                    })
+                    .collect()
+            };
+            let dv = |v: f64, right: bool| {
+                let h = SIDE_STEP * (v1 - v0).max(tol::DEGENERATE);
+                let s = if right { v + h } else { v - h };
+                along(u0, u1)
+                    .iter()
+                    .map(|&u| {
+                        let d = n.ders2(u, s);
+                        (d[2], d[5])
+                    })
+                    .collect()
+            };
+            (
+                c1_knots(n.du, &n.ku, a0, a1, &du),
+                c1_knots(n.dv, &n.kv, b0, b1, &dv),
+            )
+        }
+        Surface::Extrusion {
+            c: Curve::Nurbs(n), ..
+        } => (
+            c1_knots(n.degree, &n.knots, a0, a1, &|t, r| side_ders(n, t, r)),
+            Vec::new(),
+        ),
+        Surface::Revolution {
+            m: Curve::Nurbs(n), ..
+        } => (
+            Vec::new(),
+            c1_knots(n.degree, &n.knots, b0, b1, &|t, r| side_ders(n, t, r)),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// Cuts edges and faces where the second derivative of their B-spline breaks (a surface's own,
+/// or the curve's an extrusion or a surface of revolution is made of), and restricts each
+/// face's surface to the stretch between breaks it lies in, so that over each face and past
+/// it the normal's turning is continuous in the surface's parameters: what a sweep's contact
+/// with a face is followed by. A break nearer than `least` to the last cut, or to the edge's
+/// or the face's end, is not cut at: the knots of a blend that runs out to a point crowd
+/// there, a dozen in a hundredth of a micron, and each cut would leave a face that narrow.
+/// Returns each result face's face of `b`.
+pub fn split_curvature(b: &mut Body, least: f64) -> Result<Vec<usize>> {
+    split_edges_at(b, &|n, a, z| {
+        let breaks = c1_knots(n.degree, &n.knots, a, z, &|t, r| side_ders(n, t, r));
+        spaced(
+            &breaks,
+            a,
+            z,
+            &|s, t| (n.point(t) - n.point(s)).norm(),
+            least,
+        )
+    });
+    let from = each_face(b, |b, fi| {
+        let Some(at) = face_uv_box(b, fi) else {
+            return Ok(vec![fi]);
+        };
+        let surf = b.faces[fi].surf.clone();
+        let (us, vs) = curvature_breaks(&surf, at, at);
+        let ((u0, u1), (v0, v1)) = at;
+        // (Two lines of one parameter are as far apart as at the farthest of three places.)
+        let along = |lo: f64, hi: f64| [0.25, 0.5, 0.75].map(|w| lo + (hi - lo) * w);
+        let widest = |d: [f64; 3]| d.into_iter().fold(0.0, f64::max);
+        let us = spaced(
+            &us,
+            u0,
+            u1,
+            &|s, t| widest(along(v0, v1).map(|v| (surf.eval(t, v) - surf.eval(s, v)).norm())),
+            least,
+        );
+        let vs = spaced(
+            &vs,
+            v0,
+            v1,
+            &|s, t| widest(along(u0, u1).map(|u| (surf.eval(u, t) - surf.eval(u, s)).norm())),
+            least,
+        );
+        split_both(b, fi, &us, &vs)
+    })?;
+    for fi in 0..b.faces.len() {
+        let Some(at) = face_uv_box(b, fi) else {
+            continue;
+        };
+        let surf = b.faces[fi].surf.clone();
+        let whole = match &surf {
+            Surface::Nurbs(n) => n.range(),
+            Surface::Extrusion {
+                c: Curve::Nurbs(n), ..
+            } => (n.range(), at.1),
+            Surface::Revolution {
+                m: Curve::Nurbs(n), ..
+            } => (at.0, n.range()),
+            _ => continue,
+        };
+        let (us, vs) = curvature_breaks(&surf, whole, at);
+        // The stretch between breaks that holds the face's (a, z): none for a face a break
+        // still crosses, or with no break beside it.
+        let stretch = |breaks: &[f64], (lo, hi): (f64, f64), (a, z): (f64, f64)| {
+            let eps = tol::REL_POINT * (hi - lo);
+            let from = breaks
+                .iter()
+                .copied()
+                .filter(|&k| k <= a + eps)
+                .fold(lo, f64::max);
+            let to = breaks
+                .iter()
+                .copied()
+                .filter(|&k| k >= z - eps)
+                .fold(hi, f64::min);
+            let crossed = breaks.iter().any(|&k| k > a + eps && k < z - eps);
+            (!crossed && (from > lo || to < hi)).then_some((from, to))
+        };
+        let (su, sv) = (stretch(&us, whole.0, at.0), stretch(&vs, whole.1, at.1));
+        if su.is_none() && sv.is_none() {
+            continue;
+        }
+        let (su, sv) = (su.unwrap_or(whole.0), sv.unwrap_or(whole.1));
+        b.faces[fi].surf = match surf {
+            Surface::Nurbs(n) => Surface::Nurbs(std::sync::Arc::new(n.restricted(su, sv))),
+            Surface::Extrusion {
+                c: Curve::Nurbs(n),
+                d,
+            } => Surface::Extrusion {
+                c: Curve::Nurbs(std::sync::Arc::new(n.restricted(su.0, su.1))),
+                d,
+            },
+            Surface::Revolution {
+                f,
+                m: Curve::Nurbs(n),
+            } => Surface::Revolution {
+                f,
+                m: Curve::Nurbs(std::sync::Arc::new(n.restricted(sv.0, sv.1))),
+            },
+            other => other,
+        };
+    }
+    Ok(from)
+}
+
+/// The `values` inside (a, z), in order, less each one nearer than `least` (by `apart`) to the
+/// one kept before it, to `a` or to `z`.
+fn spaced(values: &[f64], a: f64, z: f64, apart: &dyn Fn(f64, f64) -> f64, least: f64) -> Vec<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mut kept: Vec<f64> = Vec::new();
+    for x in sorted {
+        let last = kept.last().copied().unwrap_or(a);
+        if apart(last, x) >= least && apart(x, z) >= least {
+            kept.push(x);
+        }
+    }
+    kept
+}
+
+/// Reparametrises the B-spline curves of edges, and the surfaces made of B-splines, that run
+/// much faster or slower than a millimetre a unit of their parameters, with the p-curves on
+/// them: what is kept in parameters (a boundary's band, a step) then means on them what it
+/// does on a plane, whatever range the splines came with (a glyph's outline runs a metre a
+/// unit, and a face of it 10 µm wide is 1e-5 across).
+pub fn unit_speed(b: &mut Body) {
+    use std::sync::Arc;
+    // A curve by (s − s0) k in place of its parameter s: a line or a B-spline only.
+    let respeed = |c: &Curve, s0: f64, k: f64| -> Option<Curve> {
+        match c {
+            Curve::Line { o, d } => Some(Curve::Line {
+                o: o + d * s0,
+                d: d / k,
+            }),
+            Curve::Nurbs(n) => Some(Curve::Nurbs(Arc::new(NurbsCurve {
+                degree: n.degree,
+                knots: n.knots.iter().map(|x| (x - s0) * k).collect(),
+                cps: n.cps.clone(),
+            }))),
+            _ => None,
+        }
+    };
+    let near_one = |k: f64| (0.5..=2.0).contains(&k);
+    let mut uses: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); b.edges.len()];
+    for (fi, f) in b.faces.iter().enumerate() {
+        for (li, l) in f.loops.iter().enumerate() {
+            for (ci, c) in l.iter().enumerate() {
+                uses[c.edge].push((fi, li, ci));
+            }
+        }
+    }
+    for ei in 0..b.edges.len() {
+        let (s0, k) = {
+            let e = &b.edges[ei];
+            let Curve::Nurbs(n) = &e.curve else { continue };
+            if e.degenerate || e.t[1] <= e.t[0] {
+                continue;
+            }
+            let at = |i: usize| n.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 16.0);
+            let length: f64 = (0..16).map(|i| (at(i + 1) - at(i)).norm()).sum();
+            let k = length / (e.t[1] - e.t[0]);
+            if !(k.is_finite() && k > 0.0) || near_one(k) {
+                continue;
+            }
+            (e.t[0], k)
+        };
+        // (Its p-curves go by its parameter: all of them with it, or it is left.)
+        let pcs: Option<Vec<Curve>> = uses[ei]
+            .iter()
+            .map(|&(f, l, c)| respeed(&b.faces[f].loops[l][c].pc, s0, k))
+            .collect();
+        let (Some(pcs), Some(curve)) = (pcs, respeed(&b.edges[ei].curve, s0, k)) else {
+            continue;
+        };
+        for (&(f, l, c), pc) in uses[ei].iter().zip(pcs) {
+            b.faces[f].loops[l][c].pc = pc;
+        }
+        let e = &mut b.edges[ei];
+        e.curve = curve;
+        e.t = [0.0, (e.t[1] - s0) * k];
+    }
+    for fi in 0..b.faces.len() {
+        let Some(((u0, u1), (v0, v1))) = face_uv_box(b, fi) else {
+            continue;
+        };
+        let surf = b.faces[fi].surf.clone();
+        // The mean speeds along u and along v over the face's box.
+        let speeds = || {
+            let (mut su, mut sv) = (0.0, 0.0);
+            for i in 0..3 {
+                for j in 0..3 {
+                    let d = surf.d1(
+                        u0 + (u1 - u0) * (0.25 + 0.25 * i as f64),
+                        v0 + (v1 - v0) * (0.25 + 0.25 * j as f64),
+                    );
+                    su += d.1.norm() / 9.0;
+                    sv += d.2.norm() / 9.0;
+                }
+            }
+            (su, sv)
+        };
+        let (ku, kv) = match &surf {
+            Surface::Nurbs(_) => speeds(),
+            Surface::Extrusion {
+                c: Curve::Nurbs(_), ..
+            } => (speeds().0, 1.0),
+            Surface::Revolution {
+                m: Curve::Nurbs(_), ..
+            } => (1.0, speeds().1),
+            _ => continue,
+        };
+        if !(ku.is_finite() && kv.is_finite() && ku > 0.0 && kv > 0.0) {
+            continue;
+        }
+        // (A parameter near enough a millimetre a unit is left as it is, to the bit.)
+        let (u0, ku) = if near_one(ku) { (0.0, 1.0) } else { (u0, ku) };
+        let (v0, kv) = if near_one(kv) { (0.0, 1.0) } else { (v0, kv) };
+        if ku == 1.0 && kv == 1.0 {
+            continue;
+        }
+        let moved = |c: &Curve| -> Option<Curve> {
+            match c {
+                Curve::Line { o, d } => Some(Curve::Line {
+                    o: P3::new((o.x - u0) * ku, (o.y - v0) * kv, o.z),
+                    d: V3::new(d.x * ku, d.y * kv, d.z),
+                }),
+                Curve::Nurbs(n) => Some(Curve::Nurbs(Arc::new(NurbsCurve {
+                    degree: n.degree,
+                    knots: n.knots.clone(),
+                    cps: n
+                        .cps
+                        .iter()
+                        .map(|h| H::new((h.x - u0 * h.w) * ku, (h.y - v0 * h.w) * kv, h.z, h.w))
+                        .collect(),
+                }))),
+                _ => None,
+            }
+        };
+        let knots =
+            |ks: &[f64], x0: f64, k: f64| ks.iter().map(|x| (x - x0) * k).collect::<Vec<f64>>();
+        let new = match &surf {
+            Surface::Nurbs(n) => Some(Surface::Nurbs(Arc::new(super::nurbs::NurbsSurface {
+                screw: None,
+                du: n.du,
+                dv: n.dv,
+                ku: knots(&n.ku, u0, ku),
+                kv: knots(&n.kv, v0, kv),
+                cps: n.cps.clone(),
+            }))),
+            Surface::Extrusion { c, d } => {
+                respeed(c, u0, ku).map(|c| Surface::Extrusion { c, d: *d })
+            }
+            Surface::Revolution { f, m } => {
+                respeed(m, v0, kv).map(|m| Surface::Revolution { f: *f, m })
+            }
+            _ => None,
+        };
+        let pcs: Option<Vec<Vec<Curve>>> = b.faces[fi]
+            .loops
+            .iter()
+            .map(|l| l.iter().map(|c| moved(&c.pc)).collect())
+            .collect();
+        let (Some(new), Some(pcs)) = (new, pcs) else {
+            continue;
+        };
+        b.faces[fi].surf = new;
+        for (l, of) in b.faces[fi].loops.iter_mut().zip(pcs) {
+            for (c, pc) in l.iter_mut().zip(of) {
+                c.pc = pc;
+            }
+        }
+    }
+}
+
 /// Cuts edges and faces at every knot of their B-splines (curves and surfaces of one span each:
 /// Bézier pieces), restricting each curve and surface to its piece. Returns each result face's
 /// face of `b`.
@@ -968,4 +1393,22 @@ pub fn count_bspline_surfaces(b: &Body) -> usize {
             _ => false,
         })
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spaced;
+
+    #[test]
+    fn breaks_crowded_at_an_end_are_not_cut_at() {
+        // A blend's knots as they run out to a point at 10, and two well inside.
+        let breaks = [9.97, 4.0, 9.99, 9.98, 4.01];
+        let apart = |s: f64, t: f64| (t - s).abs();
+        assert_eq!(spaced(&breaks, 0.0, 10.0, &apart, 0.1), vec![4.0]);
+        assert_eq!(
+            spaced(&breaks, 0.0, 10.0, &apart, 0.005),
+            vec![4.0, 4.01, 9.97, 9.98, 9.99]
+        );
+        assert!(spaced(&[0.01], 0.0, 10.0, &apart, 0.1).is_empty());
+    }
 }

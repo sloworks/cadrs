@@ -109,7 +109,6 @@ preferences-mouse-controls = Mouse controls
 preferences-interface = Interface
 # How large the interface is drawn (a percentage).
 preferences-ui-scale = UI scale
-preferences-toolbar-rows = Toolbar rows
 preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels
@@ -334,7 +333,7 @@ preferences-touch-hold-note = Lifted without moving, it is a right-click, which 
 # Preferences › Navigation › View: the row's label, its switch, and the note under it.
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
-preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it, as N does.
+preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
 # The heading of the SpaceMouse settings (3Dconnexion's 6-DoF controller; keep the product name).
 preferences-space-mouse-heading = SpaceMouse
 preferences-space-mouse-zoom = Zoom by
@@ -502,6 +501,18 @@ crash-add-document-tooltip = Adds a copy of “{ $name }” to the files, so we 
 crash-document-added = Document added: { $path }
 crash-document-failed = Cannot add the document: { $error }
 crash-report-github = Report on GitHub
+
+## Graphics trouble (cadrs_app::gpu_trouble)
+gpu-software-title = No graphics card driver
+# { $adapter } is the software renderer's name, such as "Microsoft Basic Render Driver".
+gpu-software-intro = cadrs found no graphics card it can use, so it is drawing with the processor ({ $adapter }). That is slow, and it can run out of memory on larger models.
+gpu-software-fix = Install the current driver for your graphics card from its maker (Intel, AMD or NVIDIA), then start cadrs again.
+gpu-software-remote = In a virtual machine or over Remote Desktop there may be no graphics card to use: turn on the machine's 3D acceleration, or run cadrs on the computer itself.
+# The title of the system's message box when the renderer fails.
+gpu-failed-title = cadrs has to close
+gpu-out-of-memory = The graphics card ran out of memory, so cadrs can no longer draw. Closing other programs that use the graphics card, or opening a smaller model, may help. If cadrs is drawing without a graphics card driver, install the driver.
+gpu-device-lost = The graphics card stopped responding (its driver was restarted or updated, or the card was removed), so cadrs can no longer draw.
+gpu-failed-saved = Your documents are saved as you work. cadrs will close now; you can start it again.
 # A disabled hint under the workspaces: how to make another one ("History" is the version history panel).
 shell-app-menu-workspace-hint = Branch from a version in History
 # The submenu listing the document's workspaces (its main line and branches) to switch to.
@@ -1424,6 +1435,7 @@ shell-doc-flat-sketch = New sketch on flat pattern
 shell-doc-flat-export = Export DXF/DWG of flat pattern…
 shell-doc-add-to-folder = Add selection to folder…
 shell-doc-show-all-sketches = Show all sketches
+shell-doc-hide-all-sketches = Hide all sketches
 shell-doc-section-view-ellipsis = Section view…
 # Suppression that follows a variable or a configuration.
 shell-doc-dynamic-suppression = Dynamic suppression
@@ -1942,6 +1954,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
 view-shortcut-fillet = Fillet
@@ -2008,6 +2021,7 @@ view-shortcut-no-inferencing = Hold to turn off inferencing
 ## crates/cadrs_app/src/sketch.rs
 # Sketch tools: their names (toolbar menus, Search tools, the Keyboard shortcuts dialog).
 sketch-tool-use = Use
+sketch-tool-intersection = Intersection
 sketch-tool-line = Line
 sketch-tool-midpoint-line = Midpoint line
 sketch-tool-corner-rectangle = Corner rectangle
@@ -2193,6 +2207,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# Every plane of the Part Studio: its three default planes and its Plane features.
+view-ctx-show-all-planes = Show all planes
+view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch
@@ -2217,6 +2234,7 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
+sketch-plane-parallel = The plane is parallel to the sketch
 # A constraint glyph's context menu.
 sketch-glyph-select-geometry = Select geometry
 sketch-glyph-hide = Hide constraints
@@ -3124,6 +3142,7 @@ model-measure-empty = Select entities to measure
 ## crates/cadrs_app/src/mass_props.rs
 # A checkbox: a value typed in is used instead of the computed one.
 model-mass-override = Override
+model-mass-override-tip = Use a typed mass instead of the materials'
 # { $units } are the units of the values ("kg mm²").
 model-mass-inertia-heading = Mass moments of inertia ({ $units })
 model-mass-title = Mass and section properties
@@ -3132,6 +3151,7 @@ model-mass-faces = Faces to measure
 model-mass-centroid = Centroid
 model-mass-reference-frame = Connector for reference frame
 model-mass-show-variance = Show calculation variance
+model-mass-variance-unsupported = Not supported by the kernel yet
 model-mass = Mass
 model-mass-unit = Mass unit
 model-mass-volume = Volume
@@ -4552,6 +4572,9 @@ drawing-edit-sheet-locked = The drawing properties are locked: unlock them to ed
 drawing-edit-sheet-new-text = Text
 drawing-edit-sheet-select = Select
 drawing-edit-sheet-line = Line
+drawing-edit-sheet-circle = Circle
+# A dashed helper line that is shown only while editing the sheet, never printed.
+drawing-edit-sheet-construction = Construction line
 drawing-edit-sheet-text = Text
 # Puts the built-in title block back.
 drawing-edit-sheet-reset = Reset
@@ -8096,6 +8119,9 @@ config-yes = Yes
 config-no = No
 config-add-input = Add input
 config-add-input-tooltip = Add a List or Checkbox input
+# The Configuration panel's button for the assembly's own properties, and its tooltip.
+config-properties = Properties
+config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
 # { $name } is the input's name.
 config-input-tooltip = { $name }: right-click to rename, move or delete

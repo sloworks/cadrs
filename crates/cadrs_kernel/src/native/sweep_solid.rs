@@ -2802,6 +2802,7 @@ fn ring_moved_flat(
     // The way the body moves at its start and at its end, and the turn's axis and angle
     // (counter-clockwise about it) where it turns.
     let (m0, m1, turn) = match *step {
+        RigidStep::Glide { .. } => return None,
         RigidStep::Slide { from, to } => {
             let d = to - from;
             let len = d.norm();
@@ -2991,6 +2992,54 @@ pub fn sweep_solid(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> 
     Err(last.expect("an outline tried"))
 }
 
+/// What the count told of an exact sweep's pieces ([`sweep_solid_exact`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CountTold {
+    /// Pieces whose count was asked on both sides.
+    pub asked: usize,
+    /// Of those, the pieces whose high side's count is not one more than the low side's.
+    pub not_one_more: usize,
+    /// Edges about which a piece on the boundary and another disagree.
+    pub torn: usize,
+    /// Pieces whose contact the closed form has open where the count found it folded in,
+    /// or the other way.
+    pub unlike: usize,
+}
+
+/// The solid `body` sweeps by a rigid `motion`, by its contact set trimmed by its own
+/// crossings alone ([`super::sweep_envelope::swept_exact`]): no other way and no meshed
+/// stand-in, for a caller that asks for that way's answer (the simple shapes' tests), with
+/// what the count told of the trim's pieces.
+pub fn sweep_solid_exact(
+    k: &mut NativeKernel,
+    body: BodyId,
+    motion: &SolidMotion,
+) -> Result<(OpResult, CountTold)> {
+    let SolidMotion::Rigid { steps } = motion else {
+        return Err(KernelError::Unsupported(
+            "the contact set's sweep of a motion not rigid",
+        ));
+    };
+    let b = std::sync::Arc::clone(k.get(body)?);
+    let (solid, counted) = super::sweep_envelope::swept_exact_counted(&b, steps);
+    let solid = solid
+        .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?
+        .0;
+    let told = counted.map_or_else(CountTold::default, |c| CountTold {
+        asked: c.rule[0],
+        not_one_more: c.rule[1],
+        torn: c.torn.len(),
+        unlike: c.unlike,
+    });
+    Ok((
+        OpResult {
+            bodies: vec![k.insert(solid)],
+            history: History::default(),
+        },
+        told,
+    ))
+}
+
 /// An endless sweep's outline in closed form ([`exact_outline`]), where [`OUTLINE_SLICES`]
 /// asks for no slices.
 const EXACT: usize = 0;
@@ -3005,6 +3054,9 @@ const OUTLINES: [usize; 3] = [EXACT, FINE_SLICES, COARSE_SLICES];
 const FINE_SLICES: usize = 1280;
 /// The slices of an outline whose finer trace builds no solid, or one a boolean can't take.
 const COARSE_SLICES: usize = 160;
+/// The most faces of a body whose sweep is tried from its contact set before it is meshed:
+/// the boat's 1454 take minutes there and don't close.
+const EXACT_FACES: usize = 100;
 
 thread_local! {
     static OUTLINE_SLICES: std::cell::Cell<usize> = const { std::cell::Cell::new(COARSE_SLICES) };
@@ -3582,6 +3634,34 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
     // One slide, turn or screw of any solid: exactly, from its leading faces' sweeps (split
     // where its faces meet the motion); else meshed.
     if let SolidMotion::Rigid { steps } = motion {
+        // (`CADRS_SWEEP_ENVELOPE=first`: the contact set's route before any other, to try it
+        // on sweeps the others solve; with `CADRS_SWEEP_CONTACT` a stage of it, unchecked.)
+        if std::env::var("CADRS_SWEEP_ENVELOPE").as_deref() == Ok("first") {
+            let solid = if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
+                super::sweep_envelope::swept_body(&b, steps, 0.25)
+            } else {
+                super::sweep_envelope::swept_exact(&b, steps).map(|s| s.0)
+            }
+            .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?;
+            eprintln!(
+                "sweep by makers: {} faces, problems {:?}",
+                solid.faces.len(),
+                solid.check().iter().take(8).collect::<Vec<_>>()
+            );
+            eprintln!(
+                "sweep by makers: faces' volume terms {:.3?}; loops' coedges {:?}",
+                super::mass::faces_volume_terms(&solid, &V3::zeros()),
+                solid
+                    .faces
+                    .iter()
+                    .map(|f| f.loops.iter().map(|l| l.len()).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            );
+            return Ok(OpResult {
+                bodies: vec![k.insert(solid)],
+                history: History::default(),
+            });
+        }
         if let Some(r) = whole_turn_of_round(k, &b, steps) {
             return r;
         }
@@ -3661,17 +3741,22 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         }
         // A ball carried by any other motion: the pipe of its radius along its centre's path,
         // a ball at each end, where that path nowhere curves tighter than the ball.
-        if exact.is_some()
-            && let Some(Ok(r)) = ball_along(k, &b, steps)
-        {
-            return Ok(r);
+        if exact.is_some() {
+            match ball_along(k, &b, steps) {
+                Some(Ok(r)) => return Ok(r),
+                Some(Err(e)) => declined(format!("a ball's pipe along its centre's path: {e}")),
+                None => {}
+            }
         }
         let place = |t: f64| rigid_at(steps, t);
         // A convex polyhedron whose contacts move over its faces: exactly, from its leading
         // polygons' sweeps.
         match super::sweep_moving::polyhedron(k, &b, &place) {
             Some(Ok(r)) => return Ok(r),
-            Some(Err(e)) => exact = exact.or(Some(e)),
+            Some(Err(e)) => {
+                declined(format!("a polyhedron's leading polygons' sweeps: {e}"));
+                exact = exact.or(Some(e));
+            }
             None => {}
         }
         // A torus: exactly, from the offsets of its core circle's sweep.
@@ -3681,6 +3766,92 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             Some(Ok(r)) => return Ok(r),
             Some(Err(e)) => exact = exact.or(Some(e)),
             None => {}
+        }
+        // `CADRS_SWEEP_DUMP=<file>` writes the body there and prints the steps, to sweep it
+        // again from a test.
+        if let Ok(file) = std::env::var("CADRS_SWEEP_DUMP") {
+            let _ = std::fs::write(&file, super::bodyio::write(&b));
+            eprintln!("CADRS_SWEEP_DUMP steps: {steps:?}");
+        }
+        // Any other body of few faces: exactly, its contact set trimmed by its own crossings
+        // (`CADRS_SWEEP_MESHED=1`: not tried, to compare the meshed sweep with it).
+        if b.faces.len() <= EXACT_FACES && !crate::native::env_flag!("CADRS_SWEEP_MESHED") {
+            match super::sweep_envelope::swept_exact(&b, steps) {
+                Ok((solid, made)) => {
+                    // Each swept face continues the face of the body that made it (an
+                    // edge's sweep, one of its two): what the body's colours follow.
+                    let modified = made
+                        .iter()
+                        .enumerate()
+                        .map(|(f, &of)| {
+                            let face = crate::FaceId(of as u64);
+                            (crate::FaceId(f as u64), crate::InputFace { body, face })
+                        })
+                        .collect();
+                    return Ok(OpResult {
+                        bodies: vec![k.insert(solid)],
+                        history: History {
+                            modified,
+                            ..History::default()
+                        },
+                    });
+                }
+                Err(e) => declined(format!("its contact set trimmed by its crossings: {e}")),
+            }
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_ENVELOPE") {
+            let t0 = web_time::Instant::now();
+            let fine = std::env::var("CADRS_SWEEP_FINE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.25);
+            match super::sweep_envelope::swept_body(&b, steps, fine) {
+                Ok(solid) => {
+                    let problems = solid.check();
+                    let mut tols: Vec<f64> = solid.edges.iter().map(|e| e.tol).collect();
+                    tols.sort_by(f64::total_cmp);
+                    eprintln!(
+                        "sweep by makers: edges' tolerances: median {:.2e}, the five largest {:?}; vertices' largest {:.2e}",
+                        tols[tols.len() / 2],
+                        &tols[tols.len().saturating_sub(5)..],
+                        solid.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
+                    );
+                    eprintln!(
+                        "sweep by makers: {} faces, volume {}, {} problems in {:.1} s: {:?}",
+                        solid.faces.len(),
+                        super::mass::body_volume(&solid),
+                        problems.len(),
+                        t0.elapsed().as_secs_f64(),
+                        problems.iter().take(30).collect::<Vec<_>>()
+                    );
+                    // (`CADRS_SWEEP_USE=1`: that body is the sweep's result, to look at.)
+                    if crate::native::env_flag!("CADRS_SWEEP_USE") {
+                        return Ok(OpResult {
+                            bodies: vec![k.insert(solid)],
+                            history: History::default(),
+                        });
+                    }
+                }
+                Err(e) => eprintln!(
+                    "sweep by makers: refused in {:.1} s: {e}",
+                    t0.elapsed().as_secs_f64()
+                ),
+            }
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_SURVEY") {
+            let t0 = web_time::Instant::now();
+            eprintln!(
+                "sweep: {:?} in {:.1} s",
+                super::sweep_envelope::survey(
+                    &b,
+                    steps,
+                    std::env::var("CADRS_SWEEP_FINE")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(1.0)
+                ),
+                t0.elapsed().as_secs_f64()
+            );
         }
         return match revolved(&b) {
             Some(rev) => meshed(k, &b, &|p| rev.distance(p), &place),
@@ -4242,6 +4413,7 @@ pub(super) fn rigid_at(steps: &[RigidStep], t: f64) -> (nalgebra::Rotation3<f64>
                 d = q * (d - c) + c;
             }
             RigidStep::Slide { from, to } => d += from + (to - from) * t,
+            RigidStep::Glide { poles } => d += RigidStep::glide_at(&poles, t)[0],
         }
     }
     (r, d)
@@ -4266,6 +4438,45 @@ fn contour(
     depth: &(dyn Fn(&P3) -> f64 + Sync),
     t0: web_time::Instant,
 ) -> Result<OpResult> {
+    let prof = crate::native::env_flag!("CADRS_PROFILE");
+    let (pts, mesh) = contour_mesh(lo, n, h, depth, t0);
+    let out: Vec<[P3; 3]> = mesh.iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    if out.is_empty() {
+        return Err(KernelError::InvalidResult {
+            op: "solid sweep",
+            why: "the motion fills nothing".into(),
+        });
+    }
+    if prof {
+        eprintln!(
+            "rigid sweep: {} triangles kept in {:.0} ms",
+            out.len(),
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    // (Corners within a ten-thousandth of a step welded: a sliver they make would round to
+    // nothing in a single-precision mesh of the solid, or tessellate open.)
+    let id = k.mesh_solid(&out, 1e-4 * h)?;
+    if prof {
+        eprintln!(
+            "rigid sweep: solid in {:.0} ms",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    Ok(OpResult {
+        bodies: vec![id],
+        history: History::default(),
+    })
+}
+
+/// [`contour`]'s triangles: their corners, and each's three.
+fn contour_mesh(
+    lo: P3,
+    n: [usize; 3],
+    h: f64,
+    depth: &(dyn Fn(&P3) -> f64 + Sync),
+    t0: web_time::Instant,
+) -> (Vec<P3>, Vec<[u32; 3]>) {
     use rayon::prelude::*;
     let prof = crate::native::env_flag!("CADRS_PROFILE");
     let at = |i: usize, j: usize, l: usize| lo + V3::new(i as f64 * h, j as f64 * h, l as f64 * h);
@@ -4455,33 +4666,7 @@ fn contour(
     // side split at the corner instead.)
     let mut mesh = mesh;
     unsliver(&pts, &mut mesh, 1e-4 * h);
-    let out: Vec<[P3; 3]> = mesh.iter().map(|t| t.map(|i| pts[i as usize])).collect();
-    if out.is_empty() {
-        return Err(KernelError::InvalidResult {
-            op: "solid sweep",
-            why: "the motion fills nothing".into(),
-        });
-    }
-    if prof {
-        eprintln!(
-            "rigid sweep: {} triangles kept in {:.0} ms",
-            out.len(),
-            t0.elapsed().as_secs_f64() * 1e3
-        );
-    }
-    // (Corners within a ten-thousandth of a step welded: a sliver they make would round to
-    // nothing in a single-precision mesh of the solid, or tessellate open.)
-    let id = k.mesh_solid(&out, 1e-4 * h)?;
-    if prof {
-        eprintln!(
-            "rigid sweep: solid in {:.0} ms",
-            t0.elapsed().as_secs_f64() * 1e3
-        );
-    }
-    Ok(OpResult {
-        bodies: vec![id],
-        history: History::default(),
-    })
+    (pts, mesh)
 }
 
 /// [`crate::Kernel::offset_meshed`].
@@ -4683,6 +4868,7 @@ fn turns_may_overlap(b: &Body, steps: &[RigidStep]) -> bool {
         match *s {
             RigidStep::Turn { axis, from, to } => turn = Some((axis, to - from)),
             RigidStep::Slide { from, to } => slide = Some(to - from),
+            RigidStep::Glide { .. } => return true,
         }
     }
     let (Some((axis, angle)), Some(d)) = (turn, slide) else {
@@ -4717,7 +4903,7 @@ fn screw_of(steps: &[RigidStep]) -> Option<(crate::Axis, f64, V3)> {
     for s in steps {
         match *s {
             RigidStep::Turn { axis, from, to } if turn.is_none() => turn = Some((axis, to - from)),
-            RigidStep::Turn { .. } => return None,
+            RigidStep::Turn { .. } | RigidStep::Glide { .. } => return None,
             RigidStep::Slide { from, to } => slide += to - from,
         }
     }
@@ -4749,7 +4935,7 @@ fn cut_in_pieces_where(
         .iter()
         .map(|s| match *s {
             RigidStep::Turn { from, to, .. } => (to - from).abs(),
-            RigidStep::Slide { .. } => 0.0,
+            RigidStep::Slide { .. } | RigidStep::Glide { .. } => 0.0,
         })
         .fold(0.0, f64::max);
     let n = (turn / PI).ceil() as usize;
@@ -4766,6 +4952,9 @@ fn cut_in_pieces_where(
                 RigidStep::Slide { from, to } => RigidStep::Slide {
                     from: from + (to - from) * a,
                     to: from + (to - from) * z,
+                },
+                RigidStep::Glide { poles } => RigidStep::Glide {
+                    poles: RigidStep::glide_part(&poles, a, z),
                 },
             })
             .collect()
@@ -4988,7 +5177,7 @@ fn cut_by_leads(
     // past it where it stops (by its box, which holds it at any turn about the axis).
     let (d0, d1) = steps.iter().find_map(|s| match s {
         RigidStep::Slide { from, to } => Some((from.dot(&z), to.dot(&z))),
-        RigidStep::Turn { .. } => None,
+        RigidStep::Turn { .. } | RigidStep::Glide { .. } => None,
     })?;
     let bb = b.bbox();
     let (hb0, hb1) = (0..8)
@@ -5834,7 +6023,7 @@ fn one_turn(motion: &SolidMotion) -> Option<f64> {
                 .iter()
                 .filter_map(|s| match s {
                     RigidStep::Turn { from, to, .. } => Some((to - from).abs()),
-                    RigidStep::Slide { .. } => None,
+                    RigidStep::Slide { .. } | RigidStep::Glide { .. } => None,
                 })
                 .collect();
             match turns.as_slice() {
@@ -5957,7 +6146,7 @@ fn cut_swept_in(
                 .iter()
                 .map(|s| match *s {
                     RigidStep::Turn { from, to, .. } => (to - from).abs(),
-                    RigidStep::Slide { .. } => 0.0,
+                    RigidStep::Slide { .. } | RigidStep::Glide { .. } => 0.0,
                 })
                 .fold(0.0, f64::max);
             (turn > PI + tol::ANGULAR).then_some(steps.as_slice())
@@ -6337,7 +6526,14 @@ fn meshed_body(k: &mut NativeKernel, b: &Body, place: &Place) -> Result<OpResult
     .ok_or(KernelError::Unsupported(
         "sweeping a solid whose mesh doesn't close (for its distance)",
     ))?;
-    meshed(k, b, &|p| md.distance(p), place)
+    meshed_core(
+        k,
+        b,
+        &|p| md.distance(p),
+        place,
+        None,
+        Some(&|p, cap| md.distance_within(p, cap)),
+    )
 }
 
 /// A body of revolution about the line through the path's start along `up` (every face a plane
@@ -6920,10 +7116,47 @@ fn meshed_within(
     place: &Place,
     within: Within,
 ) -> Result<OpResult> {
+    meshed_core(k, b, dist, place, within, None)
+}
+
+/// The nodes a side of the body's box is cut into for [`meshed_core`]'s lattice of depths.
+const LATTICE: f64 = 48.0;
+
+/// The signed distance of a point known to lie within the second argument of a body's
+/// boundary.
+type Near<'a> = Option<&'a (dyn Fn(&P3, f64) -> f64 + Sync)>;
+
+/// [`meshed_within`]; with `near`, `dist` is the distance itself and no bound, so it changes
+/// no faster than the point moves: a lattice of it over the body's box then bounds a sampled
+/// place's depth, and the distance is asked only of the places that may be the deepest, as
+/// `near`, of a point no farther from the boundary than those bounds say.
+fn meshed_core(
+    k: &mut NativeKernel,
+    b: &Body,
+    dist: &(dyn Fn(&P3) -> f64 + Sync),
+    place: &Place,
+    within: Within,
+    near: Near,
+) -> Result<OpResult> {
     // (A cut's fall back is logged where its target is measured, before this.)
     if within.is_none() {
         meshing("a sweep of a solid")?;
     }
+    meshed_with(b, dist, place, within, near, |lo, n, h, depth, t0| {
+        contour(k, lo, n, h, depth, t0)
+    })
+}
+
+/// What `finish` makes of the grid [`meshed_core`] contours (its least corner, its nodes each
+/// way, its step) and the depth over it.
+pub(super) fn meshed_with<T>(
+    b: &Body,
+    dist: &(dyn Fn(&P3) -> f64 + Sync),
+    place: &Place,
+    within: Within,
+    near: Near,
+    finish: impl FnOnce(P3, [usize; 3], f64, &(dyn Fn(&P3) -> f64 + Sync), web_time::Instant) -> T,
+) -> T {
     let t0 = web_time::Instant::now();
     // The places sampled, and their inverses (world to body: x ↦ R x − e): 160, or more for a
     // motion that moves the body's box farther than a fiftieth of its reach between them.
@@ -6991,23 +7224,90 @@ fn meshed_within(
             miss = miss.max(((w[0].0 * c.coords - w[0].1) - (w[1].0 * c.coords - w[1].1)).norm());
         }
     }
+    // (A point's depth changes by no more than its place moves: `stride` between samples.)
+    let stride = miss.max(tol::TINY);
     let miss = 0.6 * miss;
+    // The body's depth at the nodes of a lattice over its box.
+    let cell = (bb0.max - bb0.min).max().max(tol::point()) / LATTICE;
+    let ln = [0, 1, 2].map(|i| ((bb0.max[i] - bb0.min[i]) / cell).ceil() as usize + 1);
+    let node = |i: usize, j: usize, l: usize| {
+        bb0.min + V3::new(i as f64 * cell, j as f64 * cell, l as f64 * cell)
+    };
+    let lattice: Vec<f64> = if near.is_some() {
+        use rayon::prelude::*;
+        (0..ln[0] * ln[1] * ln[2])
+            .into_par_iter()
+            .map(|g| -dist(&node(g % ln[0], (g / ln[0]) % ln[1], g / (ln[0] * ln[1]))))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // The depth of a point of the body's box, from above and from below.
+    let bounds = |q: &P3| -> (f64, f64) {
+        let at = [0, 1, 2].map(|i| (((q[i] - bb0.min[i]) / cell).round() as usize).min(ln[i] - 1));
+        let v = lattice[(at[2] * ln[1] + at[1]) * ln[0] + at[0]];
+        let r = (q - node(at[0], at[1], at[2])).norm();
+        (v + r, v - r)
+    };
     // How deep x lies in the body's places (its signed distance from the region, positive
     // inside): the best sampled instant, refined by golden-section search about it near the
     // boundary. Far from it the value is a bound: of the right sign and no deeper than the
     // point lies.
     let fill = |x: &P3| -> f64 {
         let mut best = (f64::NEG_INFINITY, 0usize);
-        for (i, (r, e)) in inverse.iter().enumerate() {
-            let q = P3::from(r * x.coords - e);
-            // (Outside the body's box it lies no deeper than that box's distance.)
-            let off = box_distance(&bb0, &q);
-            if off > 0.0 && -off <= best.0 {
-                continue;
+        let seat = |i: usize| {
+            let (r, e) = &inverse[i];
+            P3::from(r * x.coords - e)
+        };
+        if lattice.is_empty() {
+            let mut i = 0;
+            while i < inverse.len() {
+                let q = seat(i);
+                // (Outside the body's box it lies no deeper than that box's distance.)
+                let off = box_distance(&bb0, &q);
+                let v = if off > 0.0 && -off <= best.0 {
+                    -off
+                } else {
+                    -dist(&q)
+                };
+                if v > best.0 {
+                    best = (v, i);
+                }
+                // The samples it cannot have risen past the best by are passed over.
+                i += 1 + ((best.0 - v) / stride) as usize;
             }
-            let v = -dist(&q);
-            if v > best.0 {
-                best = (v, i);
+        } else {
+            // The places that may be the deepest, by the lattice's bounds; the deepest first.
+            // (Each with how far from the boundary those bounds let it lie.)
+            let mut floor = f64::NEG_INFINITY;
+            let mut may: Vec<(f64, usize, f64)> = Vec::new();
+            let mut i = 0;
+            while i < inverse.len() {
+                let q = seat(i);
+                let off = box_distance(&bb0, &q);
+                let (most, least) = if off > 0.0 {
+                    (-off, f64::NEG_INFINITY)
+                } else {
+                    bounds(&q)
+                };
+                floor = floor.max(least);
+                if most >= floor {
+                    may.push((most, i, most.abs().max(least.abs())));
+                }
+                i += 1 + ((floor - most).max(0.0) / stride) as usize;
+            }
+            may.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (most, i, reach) in may {
+                if most <= best.0 {
+                    break;
+                }
+                let v = match near {
+                    Some(near) if reach.is_finite() => -near(&seat(i), 1.001 * reach + tol::TINY),
+                    _ => -dist(&seat(i)),
+                };
+                if v > best.0 {
+                    best = (v, i);
+                }
             }
         }
         if best.0 >= 2.0 * h {
@@ -7016,9 +7316,16 @@ fn meshed_within(
         if best.0 <= -miss - 2.0 * h {
             return best.0 + miss;
         }
+        // (Within a sample of the best one, x's place in the body is within `stride` of its
+        // place there.)
+        let reach = 1.001 * (best.0.abs() + stride) + tol::TINY;
         let f = |t: f64| {
             let (r, d) = place(t);
-            -dist(&P3::from(r.inverse() * (x.coords - d)))
+            let q = P3::from(r.inverse() * (x.coords - d));
+            match near {
+                Some(near) => -near(&q, reach),
+                None => -dist(&q),
+            }
         };
         let dt = 1.0 / nt as f64;
         let c = best.1 as f64 * dt;
@@ -7031,7 +7338,27 @@ fn meshed_within(
             None => fill(x),
         }
     };
-    contour(k, lo, n, h, &depth, t0)
+    finish(lo, n, h, &depth, t0)
+}
+
+/// The triangles of [`meshed_body`]'s boundary (their corners, each's three) and the grid's
+/// step; None for a body whose mesh doesn't close.
+pub(super) fn meshed_triangles(b: &Body, place: &Place) -> Option<(Vec<P3>, Vec<[u32; 3]>, f64)> {
+    let md = super::mesh_distance::MeshDistance::new(
+        b,
+        DEFLECTION * b.bbox().diagonal().max(tol::point()),
+    )?;
+    Some(meshed_with(
+        b,
+        &|p| md.distance(p),
+        place,
+        None,
+        Some(&|p, cap| md.distance_within(p, cap)),
+        |lo, n, h, depth, t0| {
+            let (pts, mesh) = contour_mesh(lo, n, h, depth, t0);
+            (pts, mesh, h)
+        },
+    ))
 }
 
 /// A ball carried by the rigid motion `steps`: everything within its radius of the path its

@@ -388,6 +388,7 @@ impl AppliedSession {
             sketch_curves: false,
             sketch_points: false,
             plane_features: false,
+            curve_features: false,
             connectors: false,
             // A pattern's Skip dots are clicked in any field (PS22.5).
             dots: matches!(self.kind, AppliedKind::Pattern(_)).then_some(self.feature),
@@ -433,6 +434,7 @@ impl AppliedSession {
                 edges: true,
                 sketch_curves: true,
                 sketch_points: true,
+                curve_features: true,
                 // The plane can't be built on itself.
                 skip_op: None,
                 ..none
@@ -453,6 +455,7 @@ impl AppliedSession {
             AppliedField::Path => PickFilter {
                 edges: true,
                 sketch_curves: true,
+                curve_features: true,
                 ..none
             },
             AppliedField::LockDirection => PickFilter {
@@ -1292,6 +1295,30 @@ fn toggle_entity(list: &mut Vec<EdgeOrFace>, x: EdgeOrFace) {
     }
 }
 
+/// Whether a pick is the edited feature itself (Plane 1 as an input of Plane 1), or a part of it,
+/// or of a feature after it: none can be its input. (A pattern's own Skip dots can.)
+fn refers_to_self_or_later(world: &World, edited: FeatureId, pick: Pick) -> bool {
+    let picked = match pick {
+        Pick::Feature(f)
+        | Pick::Region(f, _)
+        | Pick::SketchCurve(f, _)
+        | Pick::SketchPoint(f, _) => f,
+        _ => return false,
+    };
+    let Some(el) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element())
+    else {
+        return false;
+    };
+    let at = |id| el.features().iter().position(|f| f.id == id);
+    // A Derived feature's planes and sketches aren't in the list: never later.
+    match (at(edited), at(picked)) {
+        (Some(e), Some(p)) => p >= e,
+        _ => picked == edited,
+    }
+}
+
 fn applied_picks(
     mut picks: MessageReader<PickRequest>,
     session: Option<Res<AppliedSession>>,
@@ -1315,6 +1342,9 @@ fn applied_picks(
         let field = s.field;
         commands.queue(move |world: &mut World| {
             let Some(f) = current(world) else { return };
+            if refers_to_self_or_later(world, f.id, pick) {
+                return;
+            }
             let entity = entity_of(world.resource::<PartCache>(), pick);
             let mut kind = f.kind.clone();
             match (&mut kind, field) {
@@ -1366,7 +1396,8 @@ fn applied_picks(
                             .and_then(|d| d.active_element())
                             .map(|e| e.features().to_vec())
                             .unwrap_or_default();
-                        if crate::pattern::is_connector(&features, f) {
+                        let cache = world.resource::<PartCache>();
+                        if crate::pattern::has_connector(&features, cache, f) {
                             toggle(
                                 &mut x.connectors,
                                 cadrs_core::mate::ConnectorRef::Feature(f),

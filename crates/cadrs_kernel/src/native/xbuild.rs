@@ -490,10 +490,7 @@ fn project(s: &Surface, per: &Periods, p: &P3, hint: Option<(f64, f64)>, off: f6
     let near = hint.map(|(u, v)| per.in_domain(u, v));
     let (mut u, mut v) = s.project(p, near);
     if let Some(h) = near {
-        if matches!(
-            s,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        ) {
+        if s.is_free_form() {
             // Files' edges lie up to their tolerance (1e-4 mm and more) off their faces: only
             // retry when clearly off.
             let d = (s.eval(u, v) - p).norm();
@@ -627,7 +624,7 @@ fn pcurve_unsnapped_found(
     };
     // An iso line of a spline surface (its seam, an offset's): the straight p-curve, exact where
     // a fit's ends at a pole would land anywhere along it.
-    if matches!(s, Surface::Nurbs(_))
+    if matches!(s, Surface::Nurbs(_) | Surface::RollingBall(_))
         && let Some(pc) = pcurve::iso_line(s, c, t0, t1)
     {
         return pc;
@@ -1213,19 +1210,20 @@ impl XBuilder {
         }
     }
 
-    /// The p-curves of every face's edges (into the cache the traces read), the faces in
-    /// parallel (research/algorithms/offsets_sweeps_import.md card 4): each a function of the
-    /// face's surface and the edge alone, so the same whatever the threads.
+    /// The p-curves of every face's edges the cache lacks (into the cache the traces read), the
+    /// faces in parallel (research/algorithms/offsets_sweeps_import.md card 4): each a function
+    /// of the face's surface and the edge alone, so the same whatever the threads.
     fn fit_pcurves(&mut self, dropped: &[bool]) {
         use rayon::prelude::*;
         let (edges, verts) = (&self.body.edges, &self.body.verts);
+        let cache = std::mem::take(self.pc_cache.get_mut());
         let one = |(fi, f): (usize, &XFace)| -> Vec<((usize, usize), Curve)> {
             let per = periods(&f.surf);
             let mut seen = std::collections::HashSet::new();
             f.loops
                 .iter()
                 .flatten()
-                .filter(|(e, _)| seen.insert(*e))
+                .filter(|(e, _)| seen.insert(*e) && !cache.contains_key(&(fi, *e)))
                 .map(|&(e, _)| {
                     let ed = &edges[e];
                     let pc = snap_tiny(pcurve_unsnapped_on(
@@ -1254,6 +1252,7 @@ impl XBuilder {
                     .map(one)
                     .collect()
             };
+        *self.pc_cache.get_mut() = cache;
         self.pc_cache.get_mut().extend(fits.into_iter().flatten());
     }
 
@@ -2316,6 +2315,8 @@ impl XBuilder {
         }
         self.split_at_poles(&dropped);
         prof.mark("loops and surfaces");
+        // (All of them, afresh: none a trace above fitted before an edge was split.)
+        self.pc_cache.get_mut().clear();
         self.fit_pcurves(&dropped);
         prof.mark("p-curves");
         // The file's senses against the loops of faces whose loops alone say which way round
@@ -2483,6 +2484,10 @@ impl XBuilder {
             }
         }
         prof.mark("seams");
+        // (The p-curves of the edges the seams split, which the faces' traces would fit one by
+        // one.)
+        self.fit_pcurves(&dropped);
+        prof.mark("split p-curves");
         // Faces.
         let mut new_index = vec![usize::MAX; nf];
         let faces = std::mem::take(&mut self.faces);

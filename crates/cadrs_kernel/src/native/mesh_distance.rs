@@ -23,6 +23,12 @@ pub struct MeshDistance {
     nodes: Vec<Node>,
     /// The triangles in the tree's order (leaves hold ranges of it).
     order: Vec<u32>,
+    /// Their corners in that order, a leaf's side by side.
+    corners: Vec<[P3; 3]>,
+    /// Each triangle's face of the body.
+    face: Vec<u32>,
+    /// The corners on an edge of the body (where two faces' triangles meet).
+    rim: Vec<bool>,
 }
 
 struct Node {
@@ -46,7 +52,8 @@ impl MeshDistance {
         // Corners within a thousandth of the deflection weld.
         let q = defl.max(1e-12) * 1e-3;
         let mut tris: Vec<[u32; 3]> = Vec::new();
-        for m in &meshes {
+        let mut face: Vec<u32> = Vec::new();
+        for (fi, m) in meshes.iter().enumerate() {
             let ids: Vec<u32> = m
                 .positions
                 .iter()
@@ -66,6 +73,7 @@ impl MeshDistance {
                 let t = t.map(|i| ids[i as usize]);
                 if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
                     tris.push(t);
+                    face.push(fi as u32);
                 }
             }
         }
@@ -100,9 +108,87 @@ impl MeshDistance {
             }
         }
         if uses.values().any(|&u| u != 2) {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                let open: Vec<_> = uses.iter().filter(|u| *u.1 != 2).collect();
+                let of = |e: &(u32, u32)| -> Vec<u32> {
+                    let mut fs: Vec<u32> = tris
+                        .iter()
+                        .zip(&face)
+                        .filter(|(t, _)| t.contains(&e.0) && t.contains(&e.1))
+                        .map(|(_, &f)| f)
+                        .collect();
+                    fs.sort_unstable();
+                    fs
+                };
+                eprintln!(
+                    "  the body's mesh within {defl:.3e}: {} of its {} edges without two triangles",
+                    open.len(),
+                    uses.len()
+                );
+                for (e, n) in open.iter().take(24) {
+                    eprintln!(
+                        "    {n} triangles on the edge from {:.5?} to {:.5?}, of faces {:?}",
+                        pts[e.0 as usize],
+                        pts[e.1 as usize],
+                        of(e)
+                    );
+                    for (t, f) in tris
+                        .iter()
+                        .zip(&face)
+                        .filter(|(t, _)| t.contains(&e.0) && t.contains(&e.1))
+                    {
+                        let third = t.iter().find(|&&i| i != e.0 && i != e.1).unwrap_or(&e.0);
+                        eprintln!("      face {f}: across it {:.6?}", pts[*third as usize]);
+                    }
+                }
+                let mut seen: Vec<u32> = open.iter().flat_map(|(e, _)| of(e)).collect();
+                seen.sort_unstable();
+                seen.dedup();
+                let near = pts[open[0].0.0 as usize];
+                for f in seen.into_iter().take(4) {
+                    let fc = &b.faces[f as usize];
+                    eprintln!(
+                        "    face {f}: {} loops of {:?} edges, {} corners of its mesh; its edges within 0.5 of the first:",
+                        fc.loops.len(),
+                        fc.loops.iter().map(Vec::len).collect::<Vec<_>>(),
+                        meshes[f as usize].positions.len(),
+                    );
+                    for (li, l) in fc.loops.iter().enumerate() {
+                        for ce in l {
+                            let e = &b.edges[ce.edge];
+                            let ends = e.v.map(|v| b.verts[v].p);
+                            if ends.iter().any(|p| (p - near).norm() < 0.5) {
+                                eprintln!(
+                                    "      loop {li} edge {} fwd {}: {:.6?} to {:.6?}, {:.3e} long in t, tol {:.1e}, degenerate {}",
+                                    ce.edge,
+                                    ce.fwd,
+                                    ends[0],
+                                    ends[1],
+                                    e.t[1] - e.t[0],
+                                    e.tol,
+                                    e.degenerate
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             return None;
         }
+        let mut first: Vec<u32> = vec![u32::MAX; pts.len()];
+        let mut rim = vec![false; pts.len()];
+        for (t, &f) in tris.iter().zip(&face) {
+            for &i in t {
+                if first[i as usize] == u32::MAX {
+                    first[i as usize] = f;
+                } else if first[i as usize] != f {
+                    rim[i as usize] = true;
+                }
+            }
+        }
         let mut me = MeshDistance {
+            face,
+            rim,
             pts,
             tris,
             face_n,
@@ -110,10 +196,15 @@ impl MeshDistance {
             edge_n,
             nodes: Vec::new(),
             order: Vec::new(),
+            corners: Vec::new(),
         };
         let mut order: Vec<u32> = (0..me.tris.len() as u32).collect();
         let boxes: Vec<Bbox> = me.tris.iter().map(|t| me.tri_box(t)).collect();
         me.build(&mut order, &boxes, 0, me.tris.len());
+        me.corners = order
+            .iter()
+            .map(|&t| me.tris[t as usize].map(|i| me.pts[i as usize]))
+            .collect();
         me.order = order;
         Some(me)
     }
@@ -164,47 +255,138 @@ impl MeshDistance {
         me as u32
     }
 
+    /// The mesh's corners, each once.
+    pub fn points(&self) -> &[P3] {
+        &self.pts
+    }
+
+    /// The mesh's triangles: each one's corners and its unit normal, outward.
+    pub fn triangles(&self) -> impl Iterator<Item = ([P3; 3], V3)> + '_ {
+        self.tris
+            .iter()
+            .zip(&self.face_n)
+            .map(|(t, n)| (t.map(|i| self.pts[i as usize]), *n))
+    }
+
     /// The signed distance from `p` (negative inside).
     pub fn distance(&self, p: &P3) -> f64 {
-        let mut best = (f64::INFINITY, 0u32, Near::Face);
-        let mut stack: Vec<u32> = vec![0];
-        while let Some(n) = stack.pop() {
-            let node = &self.nodes[n as usize];
-            if box_dist2(&node.bb, p) >= best.0 {
+        self.nearest(p).0
+    }
+
+    /// How far `p` is from the mesh (unsigned) where that is under `cap`, else a bound no
+    /// more than it and no less than `cap`: far points cost a few boxes, not a search.
+    pub fn distance_under(&self, p: &P3, cap: f64) -> f64 {
+        let root = box_dist2(&self.nodes[0].bb, p).sqrt();
+        if root >= cap {
+            return root;
+        }
+        let mut best = cap * cap;
+        self.search(p, best, |k| {
+            let c = &self.corners[k];
+            best = best.min(closest(p, &c[0], &c[1], &c[2]).0);
+            best
+        });
+        best.sqrt()
+    }
+
+    /// Whether the signed distance from `p` is under `-depth`, the same as asking
+    /// [`MeshDistance::distance`]: a triangle nearer than `depth` says no at once, with no
+    /// search for the nearest (`lean/Sweep/Prune.lean`, `not_deeper_of_near`).
+    pub fn deeper(&self, p: &P3, depth: f64) -> bool {
+        if depth > 0.0 {
+            let cap = depth * depth;
+            let mut near = false;
+            self.search(p, cap, |k| {
+                let c = &self.corners[k];
+                if closest(p, &c[0], &c[1], &c[2]).0 < cap {
+                    near = true;
+                    0.0
+                } else {
+                    cap
+                }
+            });
+            if near {
+                return false;
+            }
+        }
+        self.distance(p) < -depth
+    }
+
+    /// The signed distance from `p`, known to lie within `cap` of the mesh: a search that
+    /// starts with that bound passes over most of the tree (any distance is found without it,
+    /// should the bound be wrong).
+    pub fn distance_within(&self, p: &P3, cap: f64) -> f64 {
+        match self.nearest_under(p, cap) {
+            Some(near) => near.0,
+            None => self.distance(p),
+        }
+    }
+
+    /// The tree searched for the triangles that may lie nearer `p` than a squared distance,
+    /// `best` to start with and then what `leaf` answers for each such triangle (by its place
+    /// in the tree's order): the nearer child of a node first.
+    fn search(&self, p: &P3, mut best: f64, mut leaf: impl FnMut(usize) -> f64) {
+        // (A node's waiting sibling a level: the tree halves its triangles, so 2⁶⁴ of them
+        // would fit.)
+        let mut stack = [(0.0f64, 0u32); 64];
+        stack[0] = (box_dist2(&self.nodes[0].bb, p), 0);
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let (d, n) = stack[top];
+            if d >= best {
                 continue;
             }
-            match node.kind {
+            match self.nodes[n as usize].kind {
                 Kind::Leaf(lo, hi) => {
-                    for &t in &self.order[lo as usize..hi as usize] {
-                        let tri = &self.tris[t as usize];
-                        let (d2, near) = closest(
-                            p,
-                            &self.pts[tri[0] as usize],
-                            &self.pts[tri[1] as usize],
-                            &self.pts[tri[2] as usize],
-                        );
-                        if d2 < best.0 {
-                            best = (d2, t, near);
-                        }
+                    for k in lo as usize..hi as usize {
+                        best = leaf(k);
                     }
                 }
                 Kind::Inner(l, r) => {
-                    // The nearer child last, so it is searched first.
                     let (dl, dr) = (
                         box_dist2(&self.nodes[l as usize].bb, p),
                         box_dist2(&self.nodes[r as usize].bb, p),
                     );
-                    if dl < dr {
-                        stack.push(r);
-                        stack.push(l);
+                    // The nearer child last, so it is searched first.
+                    let (far, near) = if dl < dr {
+                        ((dr, r), (dl, l))
                     } else {
-                        stack.push(l);
-                        stack.push(r);
+                        ((dl, l), (dr, r))
+                    };
+                    for c in [far, near] {
+                        if c.0 < best && top < stack.len() {
+                            stack[top] = c;
+                            top += 1;
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// [`MeshDistance::distance`], with the face of the body nearest `p` and how far the
+    /// nearest triangle's corners on the body's edges are from `p` (infinite with none).
+    pub fn nearest(&self, p: &P3) -> (f64, u32, f64) {
+        self.nearest_under(p, f64::INFINITY)
+            .unwrap_or((f64::INFINITY, 0, f64::INFINITY))
+    }
+
+    /// [`MeshDistance::nearest`] where `p` is nearer the mesh than `cap`, else None.
+    pub fn nearest_under(&self, p: &P3, cap: f64) -> Option<(f64, u32, f64)> {
+        let mut best = (cap * cap, u32::MAX, Near::Face);
+        self.search(p, best.0, |k| {
+            let c = &self.corners[k];
+            let (d2, near) = closest(p, &c[0], &c[1], &c[2]);
+            if d2 < best.0 {
+                best = (d2, self.order[k], near);
+            }
+            best.0
+        });
         let (d2, t, near) = best;
+        if t == u32::MAX {
+            return None;
+        }
         let tri = &self.tris[t as usize];
         let (n, q) = match near {
             Near::Face => (self.face_n[t as usize], self.pts[tri[0] as usize]),
@@ -221,7 +403,16 @@ impl MeshDistance {
             }
         };
         let d = d2.sqrt();
-        if (p - q).dot(&n) < 0.0 { -d } else { d }
+        let rim = tri
+            .iter()
+            .filter(|&&i| self.rim[i as usize])
+            .map(|&i| (self.pts[i as usize] - p).norm())
+            .fold(f64::INFINITY, f64::min);
+        Some((
+            if (p - q).dot(&n) < 0.0 { -d } else { d },
+            self.face[t as usize],
+            rim,
+        ))
     }
 }
 

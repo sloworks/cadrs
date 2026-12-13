@@ -32,6 +32,8 @@
 //!   six base features in their closed "Base Features" folder, Aluminum - 380 on the part.
 //! - `crash-dialog`: opens the *cadrs closed unexpectedly* dialog (issue #319, [`crate::crash`])
 //!   on a sample report (scenarios keep no crash reports of their own).
+//! - `software-gpu-dialog`: opens the *No graphics card driver* dialog (issue #687,
+//!   [`crate::gpu_trouble`]), which a start on a software renderer shows.
 //! - `drawing-bracket`: builds the drawing-view bracket (P3C.2, [`cadrs_core::samples::drawing_bracket`]:
 //!   a plate with four holes and rounded corners and an upright with a hole) in the active Part
 //!   Studio; its part is "Bracket".
@@ -166,11 +168,22 @@ impl Plugin for ScriptPlugin {
     }
 }
 
+/// 0, 1 or 2 for a query that ends in `-x`, `-y` or `-z`.
+fn axis_of(what: &str) -> usize {
+    match what.as_bytes().last() {
+        Some(b'x') => 0,
+        Some(b'y') => 1,
+        _ => 2,
+    }
+}
+
 /// Answers a scenario's `ExpectValue` query from the shown Part Studio's rebuilt parts:
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
 ///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
 /// - `selected`: how many things are selected; `undo-steps`: how many steps Ctrl+Z has to go;
+/// - `curves-shown`: how many curve features (a Helix, a package's edges) the view draws;
+///   `curves-selected`: how many of them are selected (#634);
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
 ///   tooltip's card (`cadrs_app::tool_details`); it logs their names, and with
 ///   `CADRS_TOOL_DUMP` set prints every button with its tooltip;
@@ -205,7 +218,8 @@ impl Plugin for ScriptPlugin {
 /// - `inside search-tools toolbar`: 1 while the shown UI node of the first name is somewhere in
 ///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
-///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
+///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
+///   how many of the shown studio's Plane features and sketches are shown (#216).
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
@@ -214,12 +228,30 @@ impl Plugin for ScriptPlugin {
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
 ///   `cursor-badge`: 1 while any is (#547);
-/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
+/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there);
+/// - `tool-names-shown`: how many of the toolbar's tools show their names under their icons.
+/// - `toolbar-tab`: which of the toolbar's tabs shows, by its section (0 Model, 1 Surface, …
+///   5 Assembly; a sketch's count from 0 too), or -1 for a toolbar without tabs (#627).
+/// - `document-tab`: which of the tab bar's tabs is open, from 0, or -1 when the open tab is
+///   in a folder (#669).
+/// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
+///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
+///   1`, `-y`, `-z`: where one is in the studio (#587).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
         None => (query.trim(), None),
     };
+    if what == "tool-names-shown" {
+        return Ok(cadrs_ui::tool_names_shown(world) as f64);
+    }
+    if what == "toolbar-tab" {
+        let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
+        return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
+    }
+    if what == "document-tab" {
+        return Ok(f64::from(crate::document::active_tab_place(world)));
+    }
     if what == "cursor-badge" {
         let shown = cadrs_ui::cursor::badge_shown(world);
         return Ok(f64::from(match part {
@@ -255,6 +287,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
+    }
+    // `curves-shown`, the curve features (a Helix, a package's edges) the view draws;
+    // `curves-selected`, how many of them are selected.
+    if what == "curves-shown" || what == "curves-selected" {
+        let cache = world.resource::<crate::parts::PartCache>();
+        let shown = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .map(|el| crate::plane_display::shown_curves(el, cache))
+            .unwrap_or_default();
+        if what == "curves-shown" {
+            return Ok(shown.len() as f64);
+        }
+        let selected = &world.resource::<crate::viewport::Selection>().0;
+        return Ok(shown
+            .iter()
+            .filter(|id| selected.contains(&crate::viewport::Pick::Feature(**id)))
+            .count() as f64);
     }
     // What a big scene draws and holds: `batched`, the parts drawn in batches
     // ([`crate::part_batches`]); `display-levels`, the batches' seeds that have their coarser
@@ -448,6 +498,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             f64::from(no_match)
         });
     }
+    if let "plane-features-shown" | "sketches-shown" = what {
+        let el = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .ok_or("no Part Studio is shown")?;
+        return Ok(if what == "plane-features-shown" {
+            crate::feature_menu::plane_features(el, world.resource::<crate::parts::PartCache>())
+                .iter()
+                .filter(|f| f.1)
+                .count()
+        } else {
+            let hidden = &world.resource::<crate::parts::PartCache>().hidden_sketches;
+            el.features()
+                .iter()
+                .filter(|f| f.sketch().is_some() && !hidden.contains(&f.id))
+                .count()
+        } as f64);
+    }
     if let "planes-shown" | "plane-shown" = what {
         let planes = world.resource::<crate::viewport::PlanesVisible>();
         return match (what, part) {
@@ -459,6 +527,47 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .ok_or_else(|| format!("no default plane named {name:?}")),
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
+    }
+    // `connector-x Mate connector 1` (`-y`, `-z`): where the Part Studio's Mate connector
+    // feature of that name is, mm. `local-connectors`: the shown studio's own connectors;
+    // `local-connector-x Mate connector 1`: where one is in the studio.
+    if let "connector-x" | "connector-y" | "connector-z" = what {
+        let name = part.ok_or("which connector? `connector-x Mate connector 1`")?;
+        let id = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.features().iter().find(|f| f.name == name).map(|f| f.id))
+            .ok_or_else(|| format!("no feature named {name:?}"))?;
+        return world
+            .get_resource::<crate::parts::PartCache>()
+            .and_then(|c| c.connectors.get(&id))
+            .map(|f| f.origin[axis_of(what)])
+            .ok_or_else(|| format!("{name:?} did not build a mate connector"));
+    }
+    if what == "local-connectors" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.studio_assembly())
+            .map(|m| m.connectors.len() as f64)
+            .ok_or_else(|| "no studio is shown".into());
+    }
+    if let "local-connector-x" | "local-connector-y" | "local-connector-z" = what {
+        let name = part.ok_or("which connector? `local-connector-x Mate connector 1`")?;
+        return world.resource_scope(|world, mut parts: Mut<crate::assembly::AssemblyParts>| {
+            let doc = world
+                .get_resource::<ActiveDocument>()
+                .ok_or("no document is open")?;
+            let c = doc
+                .active_element()
+                .and_then(|e| e.studio_assembly())
+                .and_then(|m| m.connectors.iter().find(|c| c.name == name))
+                .ok_or_else(|| format!("no connector named {name:?}"))?
+                .connector;
+            crate::assembly::connector_tool::world_frame(doc, &mut parts, &c)
+                .map(|f| f.origin[axis_of(what)])
+                .ok_or_else(|| format!("{name:?} has no frame"))
+        });
     }
     // The shown studio's instances (#265).
     if what == "instances" {
@@ -1252,6 +1361,11 @@ fn run_script_commands(
             }
             (Some("crash-dialog"), None) => {
                 commands.queue(crate::crash::open_sample);
+            }
+            (Some("software-gpu-dialog"), None) => {
+                commands.queue(|world: &mut World| {
+                    crate::gpu_trouble::open_software_dialog(world, "Microsoft Basic Render Driver")
+                });
             }
             (Some("drawing-bracket"), None) => {
                 commands.queue(drawing_bracket);

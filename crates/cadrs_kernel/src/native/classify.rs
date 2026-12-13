@@ -22,6 +22,16 @@ pub fn face_polygons(body: &Body, f: &Face) -> Vec<Vec<P2>> {
         .collect()
 }
 
+/// [`face_polygons`] with `coarser` times as far from the loops' B-spline p-curves: fewer
+/// points, for tests asked many times that need not tell a micron.
+pub fn face_polygons_coarse(body: &Body, f: &Face, coarser: f64) -> Vec<Vec<P2>> {
+    let fine = coarser * polygon_fineness(&f.surf);
+    f.loops
+        .iter()
+        .map(|l| loop_polygon(body, l, fine))
+        .collect()
+}
+
 /// How far, in (u, v), a face's polygons may run from a B-spline p-curve: a hundredth of a
 /// micron's hundred on the surface (1e-5 mm), by its metric. (Finer costs every in-face test
 /// its points: at 1e-6 a raster of 112 passes took a quarter longer.)
@@ -732,7 +742,10 @@ fn ray_surface_with(
                 }
             }
         }
-        Surface::Nurbs(_) | Surface::Revolution { .. } => {
+        Surface::Nurbs(_)
+        | Surface::Revolution { .. }
+        | Surface::RollingBall(_)
+        | Surface::Swept(_) => {
             if let Surface::Nurbs(ns) = s
                 && let Some(hits) = ray_ruled(ns, o, d)
                     .or_else(|| ray_ruled_across(ns, o, d))

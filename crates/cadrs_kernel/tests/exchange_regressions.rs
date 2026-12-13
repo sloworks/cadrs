@@ -214,6 +214,43 @@ fn step_edge_along_part_of_a_spline_is_written_as_that_part() {
     assert!((got.surface_area - want.surface_area).abs() < 1e-9 * want.surface_area);
 }
 
+/// A cylinder's wall written as the offset of a narrower cylinder (as CATIA and NX write
+/// thickened walls) reads as the wall.
+#[test]
+fn step_reads_an_offset_surface() {
+    use cadrs_kernel::native::NativeKernel;
+    let mut k = NativeKernel::new();
+    let rod = k
+        .primitive(&Primitive::cylinder(
+            nalgebra::Point3::origin(),
+            nalgebra::Vector3::z(),
+            5.0,
+            12.0,
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let want = k.mass_properties(rod).unwrap().volume;
+    let file = String::from_utf8(k.export_step(&[rod]).unwrap()).unwrap();
+    let at = file.find("CYLINDRICAL_SURFACE(").unwrap();
+    let start = file[..at].rfind('#').unwrap();
+    let end = at + file[at..].find(';').unwrap();
+    let record = &file[at..end];
+    let axis = record.split(',').nth(1).unwrap();
+    let id = &file[start..at].trim_end_matches('=');
+    let narrow = format!("#999001=CYLINDRICAL_SURFACE('',{axis},4.);\n");
+    let offset = format!("{id}=OFFSET_SURFACE('',#999001,1.,.F.)");
+    let edited = format!("{}{narrow}{offset}{}", &file[..start], &file[end..]);
+    assert!(
+        edited.contains("OFFSET_SURFACE") && edited.matches("CYLINDRICAL_SURFACE").count() == 1
+    );
+    let read = k.import_step(edited.as_bytes()).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(k.get(read[0]).unwrap().check().is_empty());
+    let got = k.mass_properties(read[0]).unwrap().volume;
+    assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
+}
+
 /// `body`'s shells without their solids, as a file writes a part's skin as a bare shell.
 fn bare_shells(k: &NativeKernel, body: BodyId) -> cadrs_kernel::native::Body {
     let mut b = k.get(body).unwrap().as_ref().clone();
@@ -302,6 +339,52 @@ fn imported_loose_shells_stay_beside_the_solids() {
         let v = k.mass_properties(p.bodies[0]).unwrap().volume;
         assert!((v - 240_000.0).abs() < 1e-6, "{v}");
     }
+}
+
+/// A model import tells its hook how far it is, from 0 to 1 and never back, and reads the same
+/// model as without one; a hook that answers false stops it, with nothing more told.
+#[test]
+fn model_import_tells_its_progress_and_stops_when_told() {
+    use cadrs_kernel::exchange::ExchangeFormat::Step;
+    let mut k = NativeKernel::new();
+    let b = block(&mut k);
+    let parts: Vec<(BodyId, String)> = (0..8).map(|i| (b, format!("block {i}"))).collect();
+    let step = k.export_model(Step, "blocks", &parts, &[]).unwrap();
+    let bodies = |k: &NativeKernel, m: &exchange::ImportedModel| -> Vec<Vec<u8>> {
+        m.parts
+            .iter()
+            .map(|p| k.write_body(p.body).unwrap())
+            .collect()
+    };
+    let plain = k.import_model(Step, &step).unwrap();
+    assert_eq!(plain.parts.len(), 8);
+
+    let told = std::sync::Mutex::new(Vec::new());
+    let hook = |f: f64| {
+        told.lock().unwrap().push(f);
+        true
+    };
+    let m = k.import_model_with(Step, &step, &hook).unwrap();
+    assert!(bodies(&k, &m) == bodies(&k, &plain) && m.occurrences == plain.occurrences);
+    let told = told.into_inner().unwrap();
+    assert_eq!((told[0], told[told.len() - 1]), (0.0, 1.0), "{told:?}");
+    assert!(told.windows(2).all(|w| w[0] < w[1]), "{told:?}");
+    // (The file parsed, then a step for each part built at the least.)
+    assert!(told.len() >= 2 + parts.len(), "{told:?}");
+
+    let told = std::sync::Mutex::new(Vec::new());
+    let hook = |f: f64| {
+        told.lock().unwrap().push(f);
+        f < 0.5
+    };
+    let stopped = k.import_model_with(Step, &step, &hook);
+    assert!(
+        matches!(stopped, Err(KernelError::Cancelled(_))),
+        "{stopped:?}"
+    );
+    let told = told.into_inner().unwrap();
+    let past: Vec<&f64> = told.iter().filter(|f| **f >= 0.5).collect();
+    assert!(past.len() == 1 && *past[0] < 0.9, "{told:?}");
 }
 
 /// An imported shell of two separate closed skins (a block's and a half-size one's, the second

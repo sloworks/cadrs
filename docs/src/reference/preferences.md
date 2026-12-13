@@ -14,7 +14,6 @@ How cadrs looks, and what the 3D view shows.
 - **Icons:** Coloured · Mono (one colour). Default: Coloured.
 - **UI scale:** 75% · 90% · 100% (display default) · 110% · 125% · 150% · 175% · 200%. Default: 100% (display default).
 - **Toolbar style:** Buttons only · Buttons with labels. Default: Buttons with labels.
-- **Toolbar rows:** 1 · 2 · 3 · 4 · 5. Default: 2.
 - **Keyboard shortcuts:** Show in tools, tooltips and menus, on by default.
 
   The keys that start a tool, in its corner on the toolbar, in its tooltip and beside it in a menu. Off, they still work; a touch screen has no use for them.
@@ -69,9 +68,9 @@ What each choice of Mouse controls does with the mouse:
 - **Rotate:** About the part under the pointer, on by default.
 
   A rotate drag that starts on a part turns about the point under the pointer, which stays where it is. Started over empty space, it turns about the middle of the view.
-- **Sketch:** View normal to the sketch plane, off by default.
+- **Sketch:** View normal to the sketch plane, on by default.
 
-  When a sketch gets its plane, and when one is opened for editing, the view turns square to it, as N does.
+  When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
 
 ### Touchpad
 

@@ -370,20 +370,271 @@ impl Slid<'_> {
 /// sites halved wherever it misses midway.
 pub(super) fn fit_patch(
     at: &(dyn Fn(f64, f64) -> P3 + Sync),
-    ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
-    (nu, nv): (usize, usize),
+    bx: ((f64, f64), (f64, f64)),
+    n: (usize, usize),
     tol: f64,
 ) -> Option<super::nurbs::NurbsSurface> {
-    let sites = |lo: f64, hi: f64, n: usize| -> Vec<f64> {
-        (0..=n)
-            .map(|i| lo + (hi - lo) * i as f64 / n as f64)
-            .collect()
+    fit_patch_while(at, bx, n, tol, &|| true)
+}
+
+/// [`fit_patch`] given up as soon as `sound` says a point asked for was not found: fitting on
+/// through points that are not the surface's halves its sites to the last, at ten seconds a
+/// sheet.
+pub(super) fn fit_patch_while(
+    at: &(dyn Fn(f64, f64) -> P3 + Sync),
+    bx: ((f64, f64), (f64, f64)),
+    n: (usize, usize),
+    tol: f64,
+    sound: &(dyn Fn() -> bool + Sync),
+) -> Option<super::nurbs::NurbsSurface> {
+    fit_patch_asked(
+        &|u, v| {
+            let p = at(u, v);
+            sound().then_some(p)
+        },
+        &|_, _| Ask::Must,
+        bx,
+        n,
+        tol,
+    )
+}
+
+thread_local! {
+    /// What the fit under way on this thread is of (`CADRS_SWEEP_DEBUG`): a fit given up
+    /// says it.
+    pub(crate) static FITTING: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+/// What a fit asks of a point of its box: the surface's point there (none ends the fit), its
+/// point if it has one, the same without the fit being held to it, or nothing.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Ask {
+    Must,
+    May,
+    Soft,
+    No,
+}
+
+/// The u and the v at which a surface's own B-spline has its knots (an extrusion's or a
+/// surface of revolution's curve's): where what is made of it is least smooth.
+pub(crate) fn knots_of(surf: &Surface) -> [Vec<f64>; 2] {
+    let distinct = |knots: &[f64]| {
+        let mut out = knots.to_vec();
+        out.dedup();
+        out
     };
-    let (mut us, mut vs) = (sites(u0, u1, nu), sites(v0, v1, nv));
-    for _ in 0..12 {
-        let surf = tensor(at, &us, &vs);
-        let bad = |u: f64, v: f64| (surf.point(u, v) - at(u, v)).norm() > tol;
+    let of = |c: &Curve| match c {
+        Curve::Nurbs(n) => distinct(&n.knots),
+        _ => Vec::new(),
+    };
+    match surf {
+        Surface::Nurbs(n) => [distinct(&n.ku), distinct(&n.kv)],
+        Surface::Extrusion { c, .. } => [of(c), Vec::new()],
+        Surface::Revolution { m, .. } => [Vec::new(), of(m)],
+        _ => [Vec::new(), Vec::new()],
+    }
+}
+
+/// [`fit_patch`] of a surface with points over a part of the box only, as `ask` says: the
+/// fit keeps within `tol` of the points there are, and runs on smoothly over the rest.
+pub(super) fn fit_patch_asked(
+    at: &(dyn Fn(f64, f64) -> Option<P3> + Sync),
+    ask: &(dyn Fn(f64, f64) -> Ask + Sync),
+    bx: ((f64, f64), (f64, f64)),
+    n: (usize, usize),
+    tol: f64,
+) -> Option<super::nurbs::NurbsSurface> {
+    fit_patch_sited(at, ask, bx, n, (&[], &[]), tol)
+}
+
+/// [`fit_patch_asked`] with sites to begin with besides the even ones, `first` in u and in
+/// v: where the surface is known to be least smooth (the knots of a spline it is made
+/// of). Do not leave a crease to the halving alone: sites find one a ten thousandth of the
+/// box wide in sixteen rounds or not, by where it lies among them.
+#[allow(clippy::type_complexity)]
+pub(super) fn fit_patch_sited(
+    at: &(dyn Fn(f64, f64) -> Option<P3> + Sync),
+    ask: &(dyn Fn(f64, f64) -> Ask + Sync),
+    ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
+    (nu, nv): (usize, usize),
+    first: (&[f64], &[f64]),
+    tol: f64,
+) -> Option<super::nurbs::NurbsSurface> {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let sites = |lo: f64, hi: f64, n: usize, first: &[f64]| -> Vec<f64> {
+        let mut out: Vec<f64> = (0..=n)
+            .map(|i| lo + (hi - lo) * i as f64 / n as f64)
+            .collect();
+        let apart = super::tol::REL_POINT * (hi - lo);
+        out.extend(
+            first
+                .iter()
+                .copied()
+                .filter(|x| *x > lo + apart && *x < hi - apart),
+        );
+        out.sort_by(f64::total_cmp);
+        out.dedup_by(|x, kept| *x - *kept <= apart);
+        out
+    };
+    let (mut us, mut vs) = (sites(u0, u1, nu, first.0), sites(v0, v1, nv, first.1));
+    // Each round's sites and its worst miss (`CADRS_SWEEP_DEBUG` tells them of a fit given up).
+    let told = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
+    let rounds: std::cell::RefCell<Vec<(usize, usize, f64, f64, f64)>> = Default::default();
+    let give_up = |why: &str| {
+        if told {
+            eprintln!(
+                "    fit{} over ({u0:.4}..{u1:.4}, {v0:.4}..{v1:.4}) within {tol:.2e} given up ({why}); by round (sites, worst miss, where) {:?}",
+                FITTING.with_borrow(|of| of.clone()),
+                rounds
+                    .borrow()
+                    .iter()
+                    .map(|r| format!("{}x{} {:.1e} at ({:.5} {:.5})", r.0, r.1, r.2, r.3, r.4))
+                    .collect::<Vec<_>>()
+            );
+        }
+    };
+    // The surface's points asked for so far: a round's sites are the last's and the points
+    // midway it was checked at.
+    let key = |u: f64, v: f64| (u.to_bits(), v.to_bits());
+    let have: std::cell::RefCell<std::collections::HashMap<(u64, u64), Option<P3>>> =
+        Default::default();
+    let unsound = AtomicBool::new(false);
+    let one = |u: f64, v: f64| match ask(u, v) {
+        Ask::No => None,
+        Ask::May | Ask::Soft => at(u, v),
+        Ask::Must => {
+            let p = at(u, v);
+            if p.is_none() {
+                unsound.store(true, Ordering::Relaxed);
+            }
+            p
+        }
+    };
+    let take = |pts: Vec<(f64, f64)>| {
+        let new: Vec<(f64, f64)> = {
+            let have = have.borrow();
+            pts.into_iter()
+                .filter(|&(u, v)| !have.contains_key(&key(u, v)))
+                .collect()
+        };
+        let got: Vec<Option<P3>> = new
+            .par_iter()
+            .map(|&(u, v)| {
+                if unsound.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    one(u, v)
+                }
+            })
+            .collect();
+        have.borrow_mut()
+            .extend(new.iter().map(|&(u, v)| key(u, v)).zip(got));
+        !unsound.load(Ordering::Relaxed)
+    };
+    // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
+    // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
+    // about it.
+    // Before that, six rounds whose last three all leave it over half what it was, and
+    // sixteen times what is asked, are a jump or an end where the surface stands upright,
+    // which no number of sites fits: a bend's miss halves every round, if not evenly (a body
+    // of a thousand faces spent four fifths of its fitting on such).
+    for round in 0..24 {
+        if round >= 12 {
+            let r = rounds.borrow();
+            if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
+                break;
+            }
+        } else if round >= 4 && {
+            // (Three rounds a hundred thousand tolerances off, none half the one before
+            // them: the points are off the surface's own branch, a jump of millimetres the
+            // sites only multiply around.)
+            let r = rounds.borrow();
+            let last = &r[round - 3..];
+            last.iter().all(|x| x.2 > 100_000.0 * tol)
+                && last.iter().map(|x| x.2).fold(f64::INFINITY, f64::min) > 0.5 * r[round - 4].2
+        } {
+            give_up("a jump");
+            return None;
+        } else if round >= 6 {
+            let r = rounds.borrow();
+            let least = r[round - 3..]
+                .iter()
+                .map(|x| x.2)
+                .fold(f64::INFINITY, f64::min);
+            // (Nor one still halving round by round: sites that missed a narrow part of the
+            // surface at first find it late, and the miss falls from there; the boat's
+            // face 148 was given up seven times a round on its way down.)
+            let falling = r[round - 1].2 <= 0.5 * r[round - 2].2;
+            if !(least <= 0.5 * r[round - 6].2 || least <= 16.0 * tol || falling) {
+                drop(r);
+                give_up("a miss that stays");
+                return None;
+            }
+        }
+        if !take(
+            vs.iter()
+                .flat_map(|&v| us.iter().map(move |&u| (u, v)))
+                .collect(),
+        ) {
+            return None;
+        }
+        let grid: Vec<Option<P3>> = {
+            let have = have.borrow();
+            vs.iter()
+                .flat_map(|&v| us.iter().map(move |&u| (u, v)))
+                .map(|(u, v)| have[&key(u, v)])
+                .collect()
+        };
+        let grid = filled(grid, &us, &vs)?;
+        let index = |x: &[f64], at: f64| x.partition_point(|s| *s < at).min(x.len() - 1);
+        let surf = tensor(
+            &|u, v| grid[index(&vs, v) * us.len() + index(&us, u)],
+            &us,
+            &vs,
+        );
+        rounds
+            .borrow_mut()
+            .push((us.len(), vs.len(), 0.0, 0.0, 0.0));
         let mid = |x: &[f64], i: usize| 0.5 * (x[i] + x[i + 1]);
+        if !take(
+            (0..us.len() - 1)
+                .flat_map(|i| vs.iter().map(move |&v| (i, v)))
+                .map(|(i, v)| (mid(&us, i), v))
+                .chain(
+                    (0..vs.len() - 1)
+                        .flat_map(|j| us.iter().map(move |&u| (u, j)))
+                        .map(|(u, j)| (u, mid(&vs, j))),
+                )
+                .collect(),
+        ) {
+            return None;
+        }
+        let bad = |u: f64, v: f64| {
+            if ask(u, v) == Ask::Soft {
+                return false;
+            }
+            let known = have.borrow().get(&key(u, v)).copied();
+            let p = match known {
+                Some(p) => p,
+                None => {
+                    let p = one(u, v);
+                    have.borrow_mut().insert(key(u, v), p);
+                    p
+                }
+            };
+            let Some(p) = p else {
+                return false;
+            };
+            let miss = (surf.point(u, v) - p).norm();
+            if let Some(r) = rounds.borrow_mut().last_mut()
+                && miss > r.2
+            {
+                (r.2, r.3, r.4) = (miss, u, v);
+            }
+            miss > tol
+        };
         let mut split_u: Vec<bool> = (0..us.len() - 1)
             .map(|i| vs.iter().any(|&v| bad(mid(&us, i), v)))
             .collect();
@@ -399,10 +650,14 @@ pub(super) fn fit_patch(
                 split_v[j] = true;
             }
         }
+        if unsound.load(Ordering::Relaxed) {
+            return None;
+        }
         if !split_u.iter().chain(&split_v).any(|s| *s) {
             return Some(surf);
         }
         if us.len() > 1200 || vs.len() > 400 {
+            give_up("too many sites");
             return None;
         }
         let halve = |x: &[f64], split: &[bool]| -> Vec<f64> {
@@ -419,12 +674,138 @@ pub(super) fn fit_patch(
         us = halve(&us, &split_u);
         vs = halve(&vs, &split_v);
     }
+    give_up("too many rounds");
     None
+}
+
+/// A grid of points over the sites `us` by `vs` (a row for each of `vs`) with its gaps
+/// filled: each from the points nearest it along its row and its column, by the cubic through
+/// the four at that end carried on a bounded way, the nearer end weighing more. None of a
+/// grid with no point.
+fn filled(mut grid: Vec<Option<P3>>, us: &[f64], vs: &[f64]) -> Option<Vec<P3>> {
+    if grid.iter().all(|p| p.is_some()) {
+        return Some(grid.into_iter().flatten().collect());
+    }
+    let (nu, nv) = (us.len(), vs.len());
+    // What a line's points carry on to its site `i` from `k`, the nearest of them on one
+    // side: (weight, value).
+    let carried = |x: &[f64], get: &dyn Fn(usize) -> Option<P3>, i: usize, k: usize| {
+        let away: isize = if k < i { -1 } else { 1 };
+        let mut xs: Vec<(f64, P3)> = Vec::with_capacity(4);
+        let mut n = k as isize;
+        while xs.len() < 4 && n >= 0 && (n as usize) < x.len() {
+            let Some(p) = get(n as usize) else {
+                break;
+            };
+            xs.push((x[n as usize], p));
+            n += away;
+        }
+        let span = x[x.len() - 1] - x[0];
+        // (As far again as its points reach as it is, and twice that at the most: carried
+        // on further, a cubic through points a thousandth of the box apart is of any size.
+        // No less than a thirty-second of the box though: a turn to flat within a few
+        // sites of the points is a bend the sites never resolve, and the miss beside it
+        // shrinks only as their spacing does.)
+        let width = (xs[xs.len() - 1].0 - xs[0].0).abs().max(span / 32.0);
+        let d = x[i] - x[k];
+        let past = d.abs() - width;
+        let to = if past <= 0.0 {
+            x[i]
+        } else {
+            x[k] + d.signum() * (width + width * (past / width).tanh())
+        };
+        let mut value = V3::zeros();
+        for (a, (xa, pa)) in xs.iter().enumerate() {
+            let mut w = 1.0;
+            for (b, (xb, _)) in xs.iter().enumerate() {
+                if a != b {
+                    w *= (to - xb) / (xa - xb);
+                }
+            }
+            value += pa.coords * w;
+        }
+        let near = d / span;
+        (xs.len(), 1.0 / (near * near), value)
+    };
+    for _ in 0..nu + nv {
+        if grid.iter().all(|p| p.is_some()) {
+            break;
+        }
+        // Each site's nearest point before and after it, along its row and its column.
+        let mut beside: Vec<[Option<usize>; 4]> = vec![[None; 4]; nu * nv];
+        for j in 0..nv {
+            let mut last = None;
+            for i in 0..nu {
+                beside[j * nu + i][0] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(i);
+                }
+            }
+            let mut last = None;
+            for i in (0..nu).rev() {
+                beside[j * nu + i][1] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(i);
+                }
+            }
+        }
+        for i in 0..nu {
+            let mut last = None;
+            for j in 0..nv {
+                beside[j * nu + i][2] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(j);
+                }
+            }
+            let mut last = None;
+            for j in (0..nv).rev() {
+                beside[j * nu + i][3] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(j);
+                }
+            }
+        }
+        let mut found: Vec<(usize, P3)> = Vec::new();
+        for j in 0..nv {
+            for i in 0..nu {
+                if grid[j * nu + i].is_some() {
+                    continue;
+                }
+                let on = beside[j * nu + i];
+                let rows = [on[0], on[1]].into_iter().flatten();
+                let cols = [on[2], on[3]].into_iter().flatten();
+                let ways: Vec<(usize, f64, V3)> = rows
+                    .map(|k| carried(us, &|n| grid[j * nu + n], i, k))
+                    .chain(cols.map(|k| carried(vs, &|n| grid[n * nu + i], j, k)))
+                    .collect();
+                // Only the ways with the most points: beside a cell's slanted edge a row
+                // may hold one point of it, which carries on flat, and half of that
+                // error at the first site past the edge is a miss within the cell that
+                // shrinks no faster than the sites' spacing.
+                let most = ways.iter().map(|w| w.0).max().unwrap_or(0);
+                let (mut weight, mut sum) = (0.0, V3::zeros());
+                for (_, w, p) in ways.iter().filter(|w| w.0 == most) {
+                    weight += w;
+                    sum += p * *w;
+                }
+                if weight > 0.0 {
+                    found.push((j * nu + i, P3::from(sum / weight)));
+                }
+            }
+        }
+        if found.is_empty() {
+            return None;
+        }
+        for (k, p) in found {
+            grid[k] = Some(p);
+        }
+    }
+    grid.into_iter().collect()
 }
 
 /// The curve through `at` from a to b by its own parameter, within `tol`: a quintic B-spline
 /// through its points at sites halved wherever it misses midway.
-fn fit_curve(
+pub(super) fn fit_curve(
     at: &dyn Fn(f64) -> P3,
     (a, b): (f64, f64),
     n: usize,
