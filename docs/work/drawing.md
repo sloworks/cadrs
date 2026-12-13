@@ -3,11 +3,6 @@
 Checked against `8b5a9793` (2026-12-09). PR #496 (merged 2026-12-04) closed #489, #330, #493 and
 #494; #267 and #318 are open.
 
-### ◐ Assemblies on drawings (#267): no explode lines
-A view shows an exploded view or a named position (`cadrs_drawing::view::Arrangement`), without
-the trail lines the assembly draws (`cadrs_core::assembly::explode::trails`; nothing in
-`cadrs_drawing` or `cadrs_app_drawing` reads them).
-
 ### ☐ An assembly's section hatches every part alike (#267)
 It also cuts screws and shafts, and a shaded view's section is drawn as lines: the issue's comment
 of 2026-12-02, with no hatch commit since `d43a45f9` (not verified).
