@@ -28,9 +28,10 @@ env:
 
 jobs:
   # Both built on Apple silicon (Apple's toolchain cross-builds Intel), for macOS 11 and later.
+  # macos-15, not release.yml's macos-26: no macos-26 runner picked up the test run on 2026-12-13.
   macos:
     name: Build (macOS, ${{ matrix.arch == 'x86_64' && 'Intel' || 'Apple silicon' }})
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 180
     strategy:
       fail-fast: false
