@@ -46,7 +46,9 @@ a frame's path.
 ## 3D sketch
 
 3D sketch draws lines, arcs and splines through points in space. Like a helix, it shows in the
-Part Studio and can be used as a sweep path or a frame's path.
+Part Studio and can be used as a sweep path or a frame's path. A Plane can stand on its points
+and curves: pick them one by one in the Plane's **Entities** (three points for Three point, a
+line and a point for Point normal, a curve and a point for Curve point).
 
 - **Points**: pick part vertices, sketch points or the origin in the view, or type **X**, **Y**
   and **Z** and press **Add point**.
@@ -167,6 +169,12 @@ edges, joined at the corners.
   **Round tube**, **Square bar**, **Round bar**, **Flat bar**, **Angle**, **Channel (UPN)**,
   **I-beam (IPE)** or **Custom (sketch)**, with a **Size**. Custom takes a **Profile sketch**,
   with the sketch's origin on the path.
+- **Your own profiles**: right-click a sketch in the feature list (or press **Save to profile
+  library…** under a Custom profile's sketch) and give it a **Family** and a **Size**. The
+  family then appears in **Profile** after Custom (sketch), with its sizes in **Size**, as the
+  standard ones do. Each size is a file, `<family>/<size>.profile.ron` in the profile library
+  folder (`cadrs/profiles` in your data folder), so a family is a folder you can copy to another
+  computer. A frame keeps a copy of its section, so its document builds without the library.
 - **Alignment** sets which point of the section sits on the path, and **Angle** turns it about
   the path. **Mirror profile** flips it left for right.
 - **Merge tangent segments** makes curves that meet smoothly into one member.

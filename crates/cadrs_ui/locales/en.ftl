@@ -340,6 +340,9 @@ preferences-touch-hold-note = Lifted without moving, it is a right-click, which 
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
 preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
+preferences-sketch-inference = Inference
+preferences-sketch-snap-to-parts = Snap and constrain to part edges while drawing
+preferences-sketch-snap-to-parts-note = Sketch tools snap to the edges and corners of the parts made before the sketch, wherever they lie, and constrain what they draw to them. Shift held turns inference off for a click.
 # The heading of the SpaceMouse settings (3Dconnexion's 6-DoF controller; keep the product name).
 preferences-space-mouse-heading = SpaceMouse
 preferences-space-mouse-zoom = Zoom by
@@ -1369,6 +1372,7 @@ shell-doc-open-new-window = Open in new window
 shell-doc-show-code = Show code
 # Makes a copy of the tab (a verb).
 shell-doc-duplicate = Duplicate
+shell-doc-duplicate-tab = Duplicate tab
 # { $name } is the tab's name.
 shell-doc-create-drawing-of = Create Drawing of { $name }…
 shell-doc-thumbnail = Select as document thumbnail
@@ -1554,6 +1558,15 @@ shell-landing-link-placeholder = Paste the link someone shared with you, or a pu
 shell-landing-join-button = Join
 shell-landing-no-folders = No additional folders
 shell-landing-copy-document = Copy document
+# Generate next part number on a part or assembly that already has one.
+shell-overwrite-part-number = Overwrite part number?
+shell-overwrite-part-number-question = This already has part number { $number }. Replace it with the next part number?
+shell-overwrite-part-number-ok = Overwrite
+# A copied document's or duplicated tab's parts and assemblies that have a part number.
+shell-copy-part-numbers = Part numbers ({ $count })
+shell-copy-part-numbers-new = Generate new part numbers
+shell-copy-part-numbers-keep = Keep them as they are
+shell-copy-part-numbers-warning = Duplicate part numbers will be created ({ $count }): the copies keep the same numbers as the originals.
 shell-landing-new-document-name = New document name
 # { $name } is the document's name.
 shell-landing-trash-question = Move “{ $name }” to the trash?
@@ -4193,6 +4206,9 @@ drawing-studio-referenced-warning = A whole Part Studio is referenced. Its prope
 drawing-click-sheet-to-place-view = Click on the sheet to place the view.
 drawing-arrangement-tooltip = Show the assembly as assembled, in one of its exploded views, or in one of its named positions
 drawing-arrangement-assembled = As assembled
+# The Insert view card's list of the model's named views (saved from the view cube menu).
+drawing-model-view-none = No named view
+drawing-model-view-tooltip = Show the view as one of the model's named views, instead of the orientation above
 drawing-arrangement-deleted = Deleted arrangement
 # { $name } is an exploded view's name ("Exploded view 1").
 drawing-arrangement-exploded = Exploded: { $name }
@@ -4289,6 +4305,8 @@ drawing-view-menu-hide-threads = Hide threads
 drawing-view-menu-show-threads = Show threads
 drawing-view-menu-hide-intersections = Hide part intersections
 drawing-view-menu-show-intersections = Show part intersections
+drawing-view-menu-hide-trails = Hide trail lines
+drawing-view-menu-show-trails = Show trail lines
 # Which parts an assembly view shows (not available yet).
 drawing-view-menu-display-state = Display state
 drawing-view-menu-create-projected = Create projected view
@@ -7651,6 +7669,18 @@ model-frame-family-channel = Channel (UPN)
 # IPE is a European I-beam standard; keep it.
 model-frame-family-ibeam = I-beam (IPE)
 model-frame-family-custom = Custom (sketch)
+# Saves a sketch's section to the person's own profile library (a sketch's menu, the Frame dialog).
+model-frame-save-profile = Save to profile library…
+model-frame-save-profile-title = Save to profile library
+model-frame-save-profile-family = Family
+model-frame-save-profile-family-placeholder = A folder of sizes, e.g. Box sections
+model-frame-save-profile-pick = A family the library has
+model-frame-save-profile-size = Size
+model-frame-save-profile-note = Saved in { $folder }. The Frame dialog lists the family after Custom (sketch), with its sizes.
+model-frame-save-profile-bad-name = Give the family and the size names without / \ : * ? " < > |
+model-frame-save-profile-no-regions = The sketch has no closed regions to save
+model-frame-save-profile-saved = Saved { $family } { $size } to the profile library
+model-frame-save-profile-replaced = Replaced { $family } { $size } in the profile library
 # Which point of the section lies on the path.
 model-frame-alignment = Alignment
 model-frame-anchor-top-left = Top left

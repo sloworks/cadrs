@@ -608,6 +608,10 @@ pub enum Pick {
     Assembly,
     /// An instance of the pattern being edited, by grid index: its Skip dot (P3.8, PS22.5).
     Instance(FeatureId, u32, u32),
+    /// A curve of a 3D sketch, by its index.
+    Sketch3dCurve(FeatureId, u32),
+    /// A point of a 3D sketch: its curve's index, and the point's among the curve's points.
+    Sketch3dPoint(FeatureId, u32, u32),
     /// One opening of a pattern's copied multi-hole feature, by its place in the pattern's dot
     /// list: skipped on its own (#815).
     Member(FeatureId, u32),
@@ -638,7 +642,9 @@ pub fn feature_of(features: &[cadrs_core::Feature], pick: Pick) -> Option<Featur
         Pick::Feature(f)
         | Pick::Region(f, _)
         | Pick::SketchCurve(f, _)
-        | Pick::SketchPoint(f, _) => return Some(f),
+        | Pick::SketchPoint(f, _)
+        | Pick::Sketch3dCurve(f, _)
+        | Pick::Sketch3dPoint(f, ..) => return Some(f),
         Pick::Part(p) => return Some(p.feature),
         Pick::Face(_, face) => face.op,
         Pick::Edge(_, edge) => crate::parts::edge_maker(features, &edge),
@@ -1851,6 +1857,7 @@ pub fn pick_filter(
             sketch_points: false,
             plane_features: false,
             curve_features: false,
+            sketch3d: false,
             connectors: false,
             dots: None,
             // A click goes through the extrude's own preview.

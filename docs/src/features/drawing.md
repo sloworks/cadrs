@@ -73,7 +73,9 @@ metal parts' flat patterns instead of the parts (**Parts** goes back). Click the
 top of the card to show or hide the browser.
 
 The orientations are **Front**, **Top**, **Right**, **Back**, **Bottom**, **Left** and
-**Isometric**. On an empty sheet the scale starts at the largest common scale at which the part's
+**Isometric**. When the Part Studio or assembly has **Named views** (saved from the view cube
+menu), a list under the orientation picks one of them instead (**No named view** keeps the
+orientation); the view takes the named view's direction and roll and its name. On an empty sheet the scale starts at the largest common scale at which the part's
 views fit the sheet; once the sheet has views, at the sheet's scale. A view placed at the
 sheet's scale follows it: change the sheet's **Scale** and its views change with it. A view
 given a scale of its own keeps it; choose **Sheet scale** at the top of its **Properties**
@@ -82,7 +84,10 @@ scale list to have it follow the sheet again.
 An assembly with exploded views or named positions lists them in the card: the view shows the
 assembly fully exploded, or in that position, instead of as assembled. A view's
 **Properties** has the same choice under **Arrangement**, and projected views take their
-parent's. For a configured Part Studio, the view shows the part in the configuration
+parent's. An exploded view draws its trail lines, thin and dash-dot and hidden behind the parts in front
+of them, in the drawing and in its
+PDF and DXF exports (layer TRAIL); **Hide trail lines** in the view's right-click menu hides
+them. For a configured Part Studio, the view shows the part in the configuration
 chosen in the card, every input of it. The title block's title names that configuration after
 the part's name ("Bolt (M8, 40, A4)"), a note's **Configuration** reference property reads it,
 and a Description written as `M{Size}x{Length}-A4` reads each configuration's own value (see

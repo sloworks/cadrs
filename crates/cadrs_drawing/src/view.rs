@@ -132,6 +132,22 @@ fn iso_from(eye: Vector3<f64>, up: Vector3<f64>) -> Frame3 {
 }
 
 impl Frame3 {
+    /// The frame of a model tab's named view (a saved camera, `cadrs_core::named_views`): its
+    /// azimuth and elevation (degrees, the direction from the focus toward the eye) and roll
+    /// (degrees about the line of sight), as the viewport's camera reads them.
+    pub fn from_camera(azimuth: f64, elevation: f64, roll: f64) -> Self {
+        let (az, el, roll) = (
+            azimuth.to_radians(),
+            elevation.to_radians(),
+            roll.to_radians(),
+        );
+        let back = Vector3::new(az.sin() * el.cos(), -az.cos() * el.cos(), el.sin());
+        let level = Vector3::new(az.cos(), az.sin(), 0.0);
+        let up = back.cross(&level);
+        let x = level * roll.cos() + up * roll.sin();
+        Self::new(a3(-back), a3(x))
+    }
+
     pub fn new(dir: [f64; 3], x: [f64; 3]) -> Self {
         let f = ViewFrame::new(v3(dir), v3(x));
         Self {
@@ -314,6 +330,9 @@ pub struct View {
     /// An assembly view shown exploded or in a named position (#267); `None`: as assembled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrangement: Option<Arrangement>,
+    /// An exploded view's trail lines shown.
+    #[serde(default = "crate::yes")]
+    pub trails: bool,
     /// A section view's cutting line (drawn on its parent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<crate::view_kinds::SectionLine>,
@@ -375,6 +394,7 @@ impl View {
             threads: false,
             flat: None,
             arrangement: None,
+            trails: true,
         }
     }
 
@@ -711,6 +731,8 @@ pub enum LineKind {
     Phantom,
     /// Sketches shown over the view (D7.4).
     Sketch,
+    /// An exploded assembly view's trail lines: chain (dash-dot), thin.
+    Trail,
 }
 
 impl LineKind {
@@ -728,6 +750,7 @@ impl LineKind {
         match self {
             LineKind::Hidden => Some(&[2.0, 0.8]),
             LineKind::Phantom => Some(&[4.0, 0.8, 0.8, 0.8, 0.8, 0.8]),
+            LineKind::Trail => Some(&crate::annotation::CHAIN),
             _ => None,
         }
     }
@@ -798,6 +821,31 @@ pub fn view_lines(view: &View, hlr: &Hlr) -> Vec<ViewLine> {
     merge_collinear(out)
 }
 
+/// The trail lines of `view` (sheet mm) from its model's `trails` (the view's 2D frame), when
+/// it shows an exploded view with its trail lines on.
+pub fn trail_lines(view: &View, trails: &[Vec<[f64; 2]>]) -> Vec<ViewLine> {
+    if !view.trails || !matches!(view.arrangement, Some(Arrangement::Exploded(_))) {
+        return Vec::new();
+    }
+    let clip = crate::view_kinds::view_clip(view);
+    let mut out = Vec::new();
+    for t in trails {
+        let pieces = if clip.is_empty() {
+            vec![t.clone()]
+        } else {
+            clip.apply(t)
+        };
+        for piece in pieces {
+            out.push(ViewLine {
+                kind: LineKind::Trail,
+                points: piece.iter().map(|p| view.to_sheet(*p)).collect(),
+                edge: usize::MAX,
+            });
+        }
+    }
+    out
+}
+
 /// Straight lines that lie on one line are drawn once: overlapping or touching pieces of one kind
 /// merge (so a dashed line's pattern runs on without restarting where two hidden edges meet or
 /// overlap), and a lower kind is trimmed where a higher one covers it: visible (and solid
@@ -809,7 +857,7 @@ fn merge_collinear(lines: Vec<ViewLine>) -> Vec<ViewLine> {
         LineKind::Tangent => Some(1),
         LineKind::Hidden => Some(2),
         LineKind::Phantom => Some(3),
-        LineKind::Sketch => None,
+        LineKind::Sketch | LineKind::Trail => None,
     };
     // Groups of straight lines on one carrier: (point on it, unit direction), with each line's
     // interval along it.
@@ -1010,6 +1058,22 @@ mod tests {
 
     fn close3(a: [f64; 3], b: [f64; 3]) -> bool {
         (v3(a) - v3(b)).norm() < 1e-9
+    }
+
+    #[test]
+    fn a_saved_camera_gives_the_frame_the_model_tab_shows() {
+        let cam = |az: f64, el: f64| Frame3::from_camera(az, el, 0.0);
+        assert!(cam(0.0, 0.0).same(&NamedView::Front.frame()));
+        assert!(cam(90.0, 0.0).same(&NamedView::Right.frame()));
+        assert!(cam(180.0, 0.0).same(&NamedView::Back.frame()));
+        assert!(cam(0.0, 90.0).same(&NamedView::Top.frame()));
+        assert!(cam(0.0, -90.0).same(&NamedView::Bottom.frame()));
+        let iso = cam(45.0, (1.0f64 / 3.0f64.sqrt()).asin().to_degrees());
+        assert!(iso.same(&NamedView::Isometric.frame()));
+        // A quarter turn of roll puts the front view's up (+Z) on sheet-right.
+        let rolled = Frame3::from_camera(0.0, 0.0, 90.0);
+        assert!(close3(rolled.dir, [0.0, 1.0, 0.0]));
+        assert!(close3(rolled.x, [0.0, 0.0, 1.0]));
     }
 
     #[test]
