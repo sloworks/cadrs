@@ -5,9 +5,6 @@ name: macOS build
 # images and the zipped cadrs.app of each are the run's artifacts. Signed ad hoc (no Apple
 # Developer ID), so the first launch needs right-click › Open. Tags are left to release.yml.
 on:
-  # TEMPORARY: a test run before merge (workflow_dispatch only works from main); remove before merging.
-  push:
-    branches: [claude/macos-build]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +18,7 @@ env:
   MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 jobs:
-  # Both on Intel runners: on 2026-12-13 GitHub gave no Apple silicon runner (macos-15, macos-26)
+  # Both on Intel runners, about 2.5 hours from a cold cache: on 2026-12-13 GitHub gave no Apple silicon runner (macos-15, macos-26)
   # to this repository within 15 minutes, three times, and cancelled the jobs.
   build:
     name: Build (macOS, ${{ matrix.arch == 'x86_64' && 'Intel' || 'Apple silicon' }})
