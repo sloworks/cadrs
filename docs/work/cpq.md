@@ -36,8 +36,8 @@ match parts by name.
 - **Wanted:** the optional viewer fields of sloworks/cadrs-cpq `docs/viewer.md`: `extras.partId`
   on each GLB part node (same id across combinations for the same part), `parts` with properties
   per part id (internal properties left out), `parts` on each BOM row, `namedViews`, a `label` per
-  combination, `explode` steps, `circles` measure hints, and `drawings` (PDF) in the ZIP.
+  combination, `explode` steps, `circles` measure hints, and `drawings` (PDF or DXF, both of which the viewer opens) in the ZIP.
 - **Done when:** `product_package` tests assert each field reaches `product.json` and the GLB.
 - **Known:** lengths in metres, model coordinates, as the GLB. The designer picks which
   combinations go in at export (Markku, 2026-12-13). The viewer opens files without these fields.
-- **Open:** where internal properties are marked in CADrs; SVG drawing export.
+- **Open:** where internal properties are marked in CADrs.
