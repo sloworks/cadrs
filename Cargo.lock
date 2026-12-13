@@ -3368,6 +3368,7 @@ dependencies = [
  "earcutr",
  "nalgebra",
  "proptest",
+ "rmp-serde",
  "ron",
  "serde",
  "slotmap",
