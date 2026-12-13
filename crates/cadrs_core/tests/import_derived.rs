@@ -73,6 +73,21 @@ impl Doc {
 
     /// A box x0..x1 × y0..y1 on Top, `h` high (New).
     fn block(&mut self, el: ElementId, x0: f64, y0: f64, x1: f64, y1: f64, h: f64) -> FeatureId {
+        self.box_op(el, PlaneRef::Top, [x0, y0, x1, y1], h, BooleanOp::New, false)
+    }
+
+    /// A box on `plane` (its own coordinates), `h` along its normal (or against it, `flip`),
+    /// with `boolean`.
+    fn box_op(
+        &mut self,
+        el: ElementId,
+        plane: PlaneRef,
+        r: [f64; 4],
+        h: f64,
+        boolean: BooleanOp,
+        flip: bool,
+    ) -> FeatureId {
+        let [x0, y0, x1, y1] = r;
         let s = FeatureId::new();
         self.h
             .execute(
@@ -80,7 +95,7 @@ impl Doc {
                 &AddSketch {
                     element: el,
                     feature: s,
-                    plane: Some(PlaneRef::Top),
+                    plane: Some(plane),
                 },
             )
             .unwrap();
@@ -113,7 +128,8 @@ impl Doc {
             .clone();
         let regions = samples::region_refs(s, &g, &[v((x0 + x1) / 2.0, (y0 + y1) / 2.0)]);
         let e = ExtrudeFeature {
-            op: BooleanOp::New,
+            op: boolean,
+            flip,
             depth: h,
             depth_expr: format!("{h} mm"),
             ..samples::extrude_of(regions, h)
@@ -512,6 +528,89 @@ fn two_studios() -> (Doc, ElementId, ElementId) {
     .unwrap();
     let b = d.add_studio();
     (d, a, b)
+}
+
+#[test]
+fn an_extruded_cut_cuts_a_derived_part() {
+    // A 4 × 4 cut through the derived 10 × 20 × 30 Base: 6000 − 16·30 = 5520 mm³.
+    let (mut d, a, b) = two_studios();
+    let f = d
+        .add(
+            b,
+            FeatureKind::Derived(Box::new(DerivedFeature::new(None, a))),
+        )
+        .unwrap();
+    d.box_op(
+        b,
+        PlaneRef::Top,
+        [3.0, 3.0, 7.0, 7.0],
+        40.0,
+        BooleanOp::Remove,
+        false,
+    );
+    let parts = d.parts(b);
+    let base = parts.iter().find(|p| p.name == "Base").unwrap();
+    assert_eq!(base.feature, f);
+    close(base.mass.unwrap().volume, 6000.0 - 16.0 * 30.0, 1e-6);
+}
+
+#[test]
+fn a_pocket_sketched_on_a_derived_face_cuts_it() {
+    // A 4 × 4 pocket 10 deep from the derived Base's top (z = 30), sketched on that face: one
+    // part of 6000 − 16·10 = 5840 mm³.
+    let (mut d, a, b) = two_studios();
+    let f = d
+        .add(
+            b,
+            FeatureKind::Derived(Box::new(DerivedFeature::new(None, a))),
+        )
+        .unwrap();
+    let parts = d.parts(b);
+    let base = parts.iter().find(|p| p.name == "Base").unwrap();
+    let top = base
+        .solid
+        .faces
+        .iter()
+        .find(|x| {
+            x.plane
+                .is_some_and(|pl| pl.normal()[2] > 0.999 && (pl.origin[2] - 30.0).abs() < 1e-6)
+        })
+        .unwrap()
+        .name;
+    let features = d.d.element(b).unwrap().features().to_vec();
+    // The app's session: the source and this studio built in one Rebuilder, kept across edits.
+    let mut r = rebuild::Rebuilder::new();
+    r.rebuild(d.d.element(a).unwrap().features());
+    r.rebuild(&features);
+    let plane = cadrs_core::parts::face_plane(&features, f, top).expect("a sketch plane");
+    let PlaneRef::Face(fp) = plane else { panic!() };
+    // The pocket's centre (5, 10, 30) in the face's own coordinates.
+    let w = [5.0 - fp.origin[0], 10.0 - fp.origin[1], 30.0 - fp.origin[2]];
+    let dot = |a: [f64; 3]| a[0] * w[0] + a[1] * w[1] + a[2] * w[2];
+    let (cu, cv) = (dot(fp.u), dot(fp.v));
+    let cut = d.box_op(
+        b,
+        plane,
+        [cu - 2.0, cv - 2.0, cu + 2.0, cv + 2.0],
+        10.0,
+        BooleanOp::Remove,
+        true,
+    );
+    let features = d.d.element(b).unwrap().features().to_vec();
+    assert!(r.stage_of(&features, cut).is_some(), "the red preview");
+    r.rebuild(d.d.element(a).unwrap().features());
+    let session = r.rebuild(&features);
+    assert!(session.errors.is_empty(), "{:?}", session.errors);
+    let names = |ps: &[Part]| {
+        ps.iter()
+            .map(|p| (p.name.clone(), p.mass.map(|m| m.volume)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&session.parts), names(&d.parts(b)), "the session's parts");
+    let parts = d.parts(b);
+    let bases: Vec<&Part> = parts.iter().filter(|p| p.name.starts_with("Base")).collect();
+    assert_eq!(bases.len(), 1, "{:?}", parts.iter().map(|p| &p.name).collect::<Vec<_>>());
+    close(bases[0].mass.unwrap().volume, 6000.0 - 16.0 * 10.0, 1e-6);
 }
 
 #[test]
