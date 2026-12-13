@@ -14,6 +14,7 @@ What is outstanding, one file per area, kept true by the commits that change it
 | Drawings | [drawing.md](drawing.md) |
 | The one studio (parts, instances and mates in one tab; its node view) | [studio.md](studio.md) |
 | The interface (toolbars, preferences, dialogs) | [interface.md](interface.md) |
+| Product packages for CPQ | [cpq.md](cpq.md) |
 
 ## Shape of an entry
 
