@@ -1,0 +1,81 @@
+name: macOS build
+
+# Builds cadrs for macOS by hand (Actions › macOS build › Run workflow) from the chosen branch, as
+# release.yml's macos job does, without building the other platforms or releasing anything. The
+# disk image and the zipped cadrs.app are the run's artifacts. Signed ad hoc (no Apple Developer
+# ID), so the first launch needs right-click › Open. Tags are left to release.yml, which already
+# builds these.
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Which Mac"
+        type: choice
+        options: [both, Apple silicon, Intel]
+        default: both
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CADRS_BUILD_COMMIT: ${{ github.sha }}
+  CADRS_BUILD_BRANCH: ${{ github.ref_name }}
+
+jobs:
+  # Both built on Apple silicon (Apple's toolchain cross-builds Intel), for macOS 11 and later.
+  macos:
+    name: Build (macOS, ${{ matrix.arch == 'x86_64' && 'Intel' || 'Apple silicon' }})
+    runs-on: macos-26
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      # A job's `if` can't see the matrix, so the input picks the matrix itself.
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'both' && '["aarch64","x86_64"]' || inputs.arch == 'Intel' && '["x86_64"]' || '["aarch64"]') }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      TARGET: ${{ matrix.arch }}-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System packages
+        run: brew install cmake
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc -V
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: macos-${{ matrix.arch }}
+
+      - name: Build
+        run: cargo build --release --locked -p cadrs --target "$TARGET"
+
+      # package.sh runs the executable (`cadrs --bundle`), an Intel one through Rosetta here.
+      - name: Rosetta
+        if: matrix.arch == 'x86_64'
+        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license || arch -x86_64 /usr/bin/true
+
+      - name: Package
+        run: tools/release/package.sh macos-${{ matrix.arch }} "target/$TARGET/release/cadrs"
+
+      # ditto, not zip: it keeps the bundle's signature and symlinks intact.
+      - name: Zip the app
+        run: |
+          dir="$(find dist -maxdepth 1 -type d -name 'cadrs-v*-macos')"
+          ditto -c -k --keepParent "$dir/cadrs.app" "$dir.app.zip"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cadrs-macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.app.zip
+          if-no-files-found: error
