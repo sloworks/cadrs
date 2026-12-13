@@ -18,8 +18,9 @@ of 2026-12-02, with no hatch commit since `d43a45f9` (not verified).
 - **Wanted:** a cut list of several Part Studios' frames in one table.
 - **Known:** #318's checklist comment still shows "A new view is always 1:1" and "The cut list on
   a drawing" unticked, both done in #496. Its other asks: sketching against geometry off the
-  sketch plane (a hole placed from another member's edge); bodies without colours in a shaded
-  view and a library of one's own profiles (the comment of 2026-12-06).
+  sketch plane (a hole placed from another member's edge) and bodies without colours in a
+  shaded view (the comment of 2026-12-06; its library of one's own profiles is
+  `cadrs_core::frame_library`).
 
 ### ☐ A frame's first drawing view takes 3 to 5 s (#318)
 Measured on the sample frames on 2026-12-02 (the issue's comment, no commit given), nearly all of
