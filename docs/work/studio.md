@@ -106,13 +106,14 @@ A Value input's range and allowed values are done; the rest of #850:
 No named, ordered conditions with drive and restrict effects; spec in
 [studio/config-rules.md](studio/config-rules.md).
 
-### ☐ A Value input's limits don't hold when its value is typed in an assembly's table
-An instance-input column of an assembly's configuration (`ParamTarget::InstanceInput`) takes
-any expression per row; `ValueLimits` are checked only for values set directly
-(`ConfigInput::check_value`).
+### ☐ An assembly row that breaks a part's limits is refused only when it is shown
+An instance-input column (`ParamTarget::InstanceInput`) or a wire into an instance's input is
+checked against the part's `ValueLimits` when it is evaluated (`assembly_targets::set_input`,
+refused through `configuration::take_breaches` in `History::execute`): in the row shown and
+when a row is picked. A cell typed into a row not shown is stored unchecked.
 
-- **Wanted:** a cell whose value breaks the instance studio's input limits is refused with the
-  limit's message.
+- **Wanted:** every row checked when a cell is typed, and the part's limits shown beside the
+  column.
 
 ### ☐ Limits on a Variable edited directly
 A Variable feature's value has no range; #850 asks that a Value input's limits can be marked to
