@@ -67,6 +67,37 @@ A part's is kept for that configuration alone (#490).
 
 - **Wanted:** one rule for both.
 
+### ◐ Instance patterns lack a second direction, subassembly seeds and live part patterns
+The toolbar's Linear, Circular and Pattern driven pattern (`assembly::pattern`) copy part
+instances along one direction, about one axis, or onto a Part Studio pattern's instances.
+
+- **Wanted:** a second direction (Linear) and Centered; seeds that are subassemblies or rigid
+  Part Studio instances; a pattern-driven pattern that follows its part's pattern when the part
+  changes; Mirror of instances (upstream #755); a Curve pattern of instances.
+- **Known:** a pattern-driven pattern stores its part pattern's motions
+  (`PatternSource::motions`) when made or edited: a changed count or spacing in the part shows
+  after Edit… and ✓. Copies are tied to their seed by Fastened mates for the solver
+  (`pattern::expand`) and put back exactly on the pattern after each placement
+  (`structure::place_in` → `pattern::follow`). The Instances list groups copies under a row with
+  Replicate's icon; the Pattern driven button uses the `sketch-pattern` icon.
+- **Open:** nothing asked yet.
+
+### ◐ Part pattern spacing options (upstream #815) lack a few cases
+Linear pattern **Spacing** (count and extent, distance and extent with Copy at end, gap list, up
+to a reference), curve pattern **Start along path** and **Total distance**, and skipping one hole
+of a copied multi-point Hole (`PatternFeature::skipped_members`) are in; tests in
+`tests/pattern.rs` (`linear_pattern_spacing_types`, `linear_pattern_up_to_a_reference`,
+`curve_pattern_start_and_total_distance`, `feature_pattern_skips_one_opening`).
+
+- **Wanted:** skipping one member of other multi-member features (an extrude of several regions,
+  a fillet's edges); the curve start as a fraction of the path in the dialog
+  (`CurveStart::Fraction` exists, the field types mm); a Circular pattern's second direction
+  with the new spacing types (it keeps Count and distance).
+- **Known:** a skipped hole forces Reapply (each copy is rebuilt without it,
+  `applied::hole_without`). Up to measures from the seeds' reference point (part centre of mass,
+  or the centre of the features' faces) along the direction.
+- **Open:** none.
+
 ## The list and the node view
 
 ### ◐ One list for parts and instances, with folders across both
