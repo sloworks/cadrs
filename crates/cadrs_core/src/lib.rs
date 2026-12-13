@@ -64,6 +64,7 @@ pub mod pcb;
 pub mod picture;
 pub mod plane;
 pub mod popup_toolbars;
+pub mod prebuild;
 pub mod preferences;
 pub mod properties;
 pub mod property_values;

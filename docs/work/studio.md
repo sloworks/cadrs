@@ -167,3 +167,26 @@ deleting an earlier curve moves the plane onto another one (or loses it).
   the sketch-on-face fix, and the sketch, extrude, image and MCP `add_sketch` plane lookups build
   `active_part_features`.
 - **Open:** a pick whose plane lookup fails is dropped without a word (`sketch::pick_plane`).
+
+## Pre-built products (CPQ)
+
+`cadrs --prebuild` (`cadrs_core::prebuild`) writes a `.glb` and a `bom.json` per combination of a
+tab's configuration inputs, and a `manifest.json`, for a web page that shows the picked one.
+
+### ☐ A pre-build ignores the product's rules
+Every List row × Checkbox state is built; `write_all` takes an `allowed` filter, but the command
+passes one that allows everything.
+
+- **Wanted:** the input limits and rules of upstream #850 drop the combinations they forbid.
+- **Known:** a spec file's `combinations` list is the way to skip some until then.
+
+### ☐ A pre-build builds every combination again
+A second run rebuilds and rewrites every folder, changed or not.
+
+- **Wanted:** a combination whose document revision and values are unchanged is kept.
+
+### ☐ A Value input is pre-built only at the values a spec file lists
+A continuous input (a length typed by the customer) can't be enumerated: it takes its default
+alone unless `{"values": {"<input>": [..]}}` lists some.
+
+- **Open:** whether such products need the browser viewer (the plan's option A) instead.
