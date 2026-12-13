@@ -55,6 +55,7 @@ pub mod feature_menu;
 pub mod file_drop;
 pub mod flat_export_dialog;
 pub mod flat_ui;
+pub mod frame_library;
 pub mod frame_profile;
 pub mod frame_stats;
 pub mod frame_ui;
@@ -87,6 +88,7 @@ pub mod soft_keyboard;
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
+pub mod copy_part_numbers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
