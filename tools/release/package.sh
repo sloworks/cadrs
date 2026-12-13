@@ -48,7 +48,10 @@ case "$platform" in
         cp "$exe" "$tmp"
         strip -x "$tmp"
         codesign --force --sign - "$tmp"
-        "$tmp" --bundle "$dir/cadrs.app" --libraries "$root/libraries"
+        # CADRS_BUNDLER: an executable this Mac can run that makes the bundle, for a cross-built
+        # one it can't (the Apple silicon build on an Intel runner), swapped in afterwards.
+        "${CADRS_BUNDLER:-$tmp}" --bundle "$dir/cadrs.app" --libraries "$root/libraries"
+        cp "$tmp" "$dir/cadrs.app/Contents/MacOS/cadrs"
         rm -f "$tmp"
         # The executable is the bundle's only code (`libraries/` is in Contents/Resources), so
         # no --deep: that signs whatever looks like nested code.
