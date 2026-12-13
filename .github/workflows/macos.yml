@@ -6,6 +6,9 @@ name: macOS build
 # ID), so the first launch needs right-click › Open. Tags are left to release.yml, which already
 # builds these.
 on:
+  # TEMPORARY: a test run before merge (workflow_dispatch only works from main); remove before merging.
+  push:
+    branches: [claude/macos-build]
   workflow_dispatch:
     inputs:
       arch:
@@ -33,7 +36,7 @@ jobs:
       fail-fast: false
       # A job's `if` can't see the matrix, so the input picks the matrix itself.
       matrix:
-        arch: ${{ fromJSON(inputs.arch == 'both' && '["aarch64","x86_64"]' || inputs.arch == 'Intel' && '["x86_64"]' || '["aarch64"]') }}
+        arch: ${{ fromJSON((inputs.arch || 'both') == 'both' && '["aarch64","x86_64"]' || inputs.arch == 'Intel' && '["x86_64"]' || '["aarch64"]') }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
       TARGET: ${{ matrix.arch }}-apple-darwin
