@@ -41,3 +41,23 @@ match parts by name.
 - **Known:** lengths in metres, model coordinates, as the GLB. The designer picks which
   combinations go in at export (Markku, 2026-12-13). The viewer opens files without these fields.
 - **Open:** where internal properties are marked in CADrs.
+
+### ☐ Price code and Area m² per part in the package
+The CPQ prices a BOM row by its parts' "Price code" property, else by part number, but the
+package carries no part properties, so every part number needs its own price line.
+
+- **Wanted:** for each part, the pre-build copies a custom "Price code" property into the
+  package's `parts` properties as read for that combination (a combined value such as
+  `TOP-{Material}` written resolved), and writes "Area m²" (per part, m²) for parts priced per m².
+  The manufacturing BOM gets no price columns.
+- **Done when:** a `product_package` test with a combined Price code asserts the resolved value
+  and an Area m² reach each part's `properties`.
+- **Known:** Markku, 2026-12-14: price codes are part properties, not BOM columns. The CPQ reads
+  `parts.<id>.properties` "Price code" and "Area m²" (plain or `{value, unit}`) for the row
+  listing that part id, else the row's cells, else the part number (sloworks/cadrs-cpq
+  `docs/package-format.md`). Combined values resolve through `properties::text`. Needs the
+  `parts` map and row part ids of the viewer entry above.
+- **Open:** which faces make the area (default: the largest planar face, one side); whether
+  Price code counts as internal for standalone viewer files (default: kept). The CPQ reads
+  `combinations/<key>/bom.json`, the package writes each combination's `bom` inline: one of the
+  two moves (default: the CPQ reads the inline one, as it adapts to CADrs's format).
