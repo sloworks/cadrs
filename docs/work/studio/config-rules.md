@@ -35,6 +35,14 @@ dialog (condition builder: input, operator, value; effect: drive / range / allow
 
 ## Known
 
+- Built (2026-12-14): `ConfigRule { name, enabled, when: Option<Condition>, then: Effect }` on
+  `Configuration::rules`; `Effect::Limit` (a `ValueLimits`) and `Effect::Rows`; one condition
+  (an input compared with a value). Checked by `Configuration::rule_problem` in
+  `SetActiveConfiguration`, `SetInstanceConfiguration`, `InsertInstance`, `follow_value_edits`,
+  `ConnectValue`, assembly columns (`assembly_targets::set_input`) and on a rule change
+  (`limits_broken`). Typed and shown as text (`parse_rule`, `rule_text`); MCP carries the text.
+  Rules naming a removed input are dropped.
+
 - The single-input limits (`ValueLimits` on `InputKind::Value`) are the restriction such a
   rule's effect would add; the check lives in `ConfigInput::check_value` and
   `limits_broken` (`cadrs_core/src/configuration.rs`), which a rule pass would extend.

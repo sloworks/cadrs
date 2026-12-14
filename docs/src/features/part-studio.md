@@ -46,6 +46,27 @@ instance's Value input a value outside the part's limits is refused, and so is p
 assembly configuration whose row does. Where the part's input has allowed values, the
 assembly's column offers them in a drop-down in each row.
 
+A part's **Material** and **Appearance** can change with the configuration: right-click the part
+in the Parts list ▸ **Configure** ▸ Material (or Appearance) adds a column to a List. A Material
+cell is picked from the libraries' materials, and the part's mass and BOM row follow it; an
+Appearance cell is a colour, `#RRGGBB`, optionally with its opacity (`#3366FF 50%`). An empty
+cell leaves the part without one.
+
+**Rules**, at the bottom of the Configuration panel, keep an input to some values while a
+condition holds. Type one in the new-rule field:
+
+- `if Material = Aluminium then Thickness: 3 mm; 5 mm`: allowed values.
+- `if Length > 300 mm then Width: 50 mm .. 100 mm`: a range (either end may be left out).
+- `if Coated = on then Size: M4; M5`: a List kept to some rows.
+- `Thickness: 2 mm .. 20 mm`: without `if`, always.
+
+Conditions compare an input with `=`, `!=`, `<`, `<=`, `>` or `>=` (a List's row by name, a
+Checkbox with on or off). Rules are checked with the inputs' own limits wherever a configuration
+is set (the panel, a field typed over, an assembly's instance) and a configuration that breaks
+one is refused with the rule's name. Each rule can be named and turned off; typing over its text
+changes it, emptying it removes it. A new rule that the configuration shown or an instance
+breaks is refused.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a

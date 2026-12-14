@@ -102,8 +102,11 @@ of a copied multi-point Hole (`PatternFeature::skipped_members`) are in; tests i
 
 A Value input's range and allowed values are done; the rest of #850:
 
-### ☐ A rules list for configurations
-No named, ordered conditions with drive and restrict effects; spec in
+### ◐ Configuration rules: drives, combined conditions, a rule builder
+Rules keep a Value to a range or values and a List to rows while one condition holds
+(`configuration::rules`, typed as text in the panel). Missing: effects that drive a value or a
+suppression, conditions joined with all/any/not, a condition on a feature's suppression, a
+picker instead of typed text, and checking every List row when a rule changes; spec in
 [studio/config-rules.md](studio/config-rules.md).
 
 ### ☐ An assembly row that breaks a part's limits is refused only when it is shown
@@ -123,10 +126,14 @@ Checkboxes only; a Value is set through an assembly column or a node-view wire.
 A Variable feature's value has no range; #850 asks that a Value input's limits can be marked to
 hold on direct Variable edits too (#849).
 
-### ☐ Material, appearance and folder columns (#850)
-A configuration can't vary a part's material or appearance, or suppress a feature folder in one
-column: `ParamTarget::Material`, `Appearance`, `FolderSuppressed` and later `FaceAppearance`, as
-#850's suggested scope lists them.
+### ☐ Folder and face appearance columns (#850)
+A configuration can't suppress a feature folder in one column, or colour one face: a
+`FolderSuppressed` and a `FaceAppearance` column, as #850 lists them. (Material and Appearance
+columns are part properties: `PropertyKey::is_part_configurable`.)
+
+### ☐ An Appearance cell is typed as hex
+A configured part's Appearance cell takes `#RRGGBB 50%` as text; the colour editor isn't offered
+in the cell.
 
 ## The list and the node view
 
