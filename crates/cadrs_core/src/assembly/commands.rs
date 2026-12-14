@@ -99,7 +99,11 @@ impl Command for InsertInstance {
                         .check_value(v)
                         .map_err(CommandError::Invalid)?;
                 }
-                completed = Some(studio.configuration.complete(&c.values));
+                let all = studio.configuration.complete(&c.values);
+                if let Some(p) = studio.configuration.rule_problem(&all) {
+                    return Err(CommandError::Invalid(p));
+                }
+                completed = Some(all);
                 c.studio
             }
             None => self.instance.source.element(),

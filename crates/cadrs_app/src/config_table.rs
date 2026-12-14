@@ -76,6 +76,12 @@ pub(crate) enum ConfigRole {
     Min(ConfigInputId),
     Max(ConfigInputId),
     Allowed(ConfigInputId),
+    /// A rule's on/off, name, text and removal (by its index); the field that adds one.
+    RuleEnabled(usize),
+    RuleName(usize),
+    RuleText(usize),
+    RemoveRule(usize),
+    NewRule,
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -664,6 +670,128 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
         ));
     });
 }
+
+/// Rule `at` typed over with `value` (emptied: removed), or a new rule (`None`).
+fn commit_rule(world: &mut World, element: ElementId, at: Option<usize>, value: &str) {
+    let units = world.resource::<ActiveDocument>().doc.units;
+    let Some((c, _)) = config_of(world, element) else {
+        return;
+    };
+    if value.trim().is_empty() {
+        if let Some(k) = at {
+            edit_config(world, element, "Remove configuration rule", |c, _| {
+                (k < c.rules.len()).then(|| c.rules.remove(k)).is_some()
+            });
+        }
+    } else {
+        match c.parse_rule(value, &units) {
+            Ok((when, then)) => {
+                edit_config(world, element, "Edit configuration rule", |c, _| match at {
+                    Some(k) => match c.rules.get_mut(k) {
+                        Some(r) if r.when != when || r.then != then => {
+                            r.when = when;
+                            r.then = then;
+                            true
+                        }
+                        _ => false,
+                    },
+                    None => {
+                        c.rules.push(cfg::ConfigRule {
+                            name: String::new(),
+                            enabled: true,
+                            when,
+                            then,
+                        });
+                        true
+                    }
+                });
+            }
+            Err(e) => toast(world, e),
+        }
+    }
+    // (Shown again as it is when the edit was refused or the new rule added.)
+    world.resource_mut::<ActiveDocument>().set_changed();
+}
+
+/// The panel's Rules: each rule's on/off, name and text (typed over to change it, emptied to
+/// remove it) and ×; a field to type a new one in.
+pub(crate) fn spawn_rules(b: &mut ChildSpawner, t: &Theme, c: &Configuration) {
+    b.spawn((
+        t.text(
+            tr("config-rules"),
+            t.font_sm,
+            FontWeight::SEMIBOLD,
+            t.foreground,
+        ),
+        Node {
+            margin: UiRect::new(Val::Px(10.0), Val::ZERO, Val::Px(10.0), Val::Px(2.0)),
+            ..default()
+        },
+    ));
+    let line = || Node {
+        min_height: Val::Px(28.0),
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(OUT_GAP),
+        padding: UiRect::left(Val::Px(10.0)),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    for (k, r) in c.rules.iter().enumerate() {
+        let name = format!("configuration-rule-{}", k + 1);
+        b.spawn((Name::new(name.clone()), line()))
+            .with_children(|l| {
+                l.spawn((
+                    ConfigRole::RuleEnabled(k),
+                    cadrs_ui::Checkbox::new(format!("{name}-enabled"))
+                        .checked(r.enabled)
+                        .build(t),
+                    Tooltip::new(tr("config-rule-enabled")),
+                ));
+                l.spawn((
+                    ConfigRole::RuleName(k),
+                    TextInput::new(format!("{name}-name"))
+                        .value(r.name.clone())
+                        .placeholder(tr("config-rule-name"))
+                        .width(Val::Px(OUT_NAME_W))
+                        .height(22.0)
+                        .select_all_on_focus()
+                        .build(t),
+                ));
+                l.spawn((
+                    ConfigRole::RuleText(k),
+                    TextInput::new(format!("{name}-text"))
+                        .value(c.rule_text(r))
+                        .width(Val::Px(RULE_W))
+                        .height(22.0)
+                        .select_all_on_focus()
+                        .build(t),
+                    Tooltip::new(tr("config-rule-tooltip")),
+                ));
+                l.spawn((
+                    ConfigRole::RemoveRule(k),
+                    IconButton::new(format!("{name}-remove"), "close")
+                        .icon_size(12.0)
+                        .tooltip(tr("config-rule-remove"))
+                        .build(t),
+                ));
+            });
+    }
+    b.spawn((Name::new("configuration-new-rule"), line()))
+        .with_children(|l| {
+            l.spawn((
+                ConfigRole::NewRule,
+                TextInput::new("configuration-new-rule-text")
+                    .placeholder(tr("config-rule-placeholder"))
+                    .width(Val::Px(OUT_NAME_W + RULE_W + OUT_GAP))
+                    .height(22.0)
+                    .build(t),
+                Tooltip::new(tr("config-rule-tooltip")),
+            ));
+        });
+}
+
+/// A rule's text field.
+const RULE_W: f32 = 300.0;
 
 /// A Value's limits under its row: the minimum and maximum, and the allowed values.
 #[allow(clippy::too_many_arguments)]
@@ -1377,6 +1505,11 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
                 })
             }
             ConfigRole::RemoveVariable(input) => remove_variable(world, element, input),
+            ConfigRole::RemoveRule(k) => {
+                edit_config(world, element, "Remove configuration rule", |c, _| {
+                    (k < c.rules.len()).then(|| c.rules.remove(k)).is_some()
+                })
+            }
             _ => {}
         }
     });
@@ -1399,6 +1532,21 @@ fn remove_variable(world: &mut World, element: ElementId, input: ConfigInputId) 
 fn on_config_checkbox(ev: On<CheckboxChange>, mut commands: Commands) {
     let (e, checked) = (ev.entity, ev.checked);
     commands.queue(move |world: &mut World| {
+        if let Some((element, ConfigRole::RuleEnabled(k))) = config_role(world, e) {
+            edit_config(
+                world,
+                element,
+                "Turn configuration rule on or off",
+                |c, _| match c.rules.get_mut(k) {
+                    Some(r) if r.enabled != checked => {
+                        r.enabled = checked;
+                        true
+                    }
+                    _ => false,
+                },
+            );
+            return;
+        }
         // A switch's value (a suppression) in a configuration.
         if let Some((element, ConfigRole::Cell(input, j, row))) = config_role(world, e) {
             edit_config(world, element, "Edit configuration table", |c, _| {
@@ -1623,7 +1771,10 @@ fn commit_on_blur(
             | ConfigRole::Cell(..)
             | ConfigRole::Min(_)
             | ConfigRole::Max(_)
-            | ConfigRole::Allowed(_)),
+            | ConfigRole::Allowed(_)
+            | ConfigRole::RuleName(_)
+            | ConfigRole::RuleText(_)
+            | ConfigRole::NewRule),
         ),
         Some(element),
     ) = (role, element)
@@ -1685,6 +1836,23 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
         ConfigRole::Min(input) | ConfigRole::Max(input) | ConfigRole::Allowed(input) => {
             commit_limits(world, element, &role, input, &value);
         }
+        ConfigRole::RuleName(k) => {
+            edit_config(
+                world,
+                element,
+                "Rename configuration rule",
+                |c, _| match c.rules.get_mut(k) {
+                    Some(r) if r.name != value.trim() => {
+                        r.name = value.trim().to_string();
+                        true
+                    }
+                    _ => false,
+                },
+            );
+            world.resource_mut::<ActiveDocument>().set_changed();
+        }
+        ConfigRole::RuleText(k) => commit_rule(world, element, Some(k), &value),
+        ConfigRole::NewRule => commit_rule(world, element, None, &value),
         // An output's value in a configuration: a property's text as typed (empty: not
         // set), an expression with a bare number taking the unit.
         ConfigRole::Cell(input, j, row) => {

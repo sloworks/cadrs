@@ -19,9 +19,9 @@
 //!   **Suppress by configuration** configures whether it is suppressed. With no List or
 //!   Checkbox yet, a List named "Configuration" is made, with the row "Default".
 //! - **Configure ▸** on a part's menu in the Parts list ([`configure_property_entries`]): its
-//!   Name, Part number, Description, Revision, Vendor, Category and custom properties (not
-//!   Mass, Unit of measure, Material or Appearance), each a text column "Part 1 · Part number"
-//!   (an empty cell: not set). The Properties dialog then edits the configuration shown.
+//!   Name, Part number, Description, Revision, Vendor, Category, custom properties, Material
+//!   (a drop-down of the libraries' materials) and Appearance (`#RRGGBB`, optionally ` 50%`),
+//!   each a text column "Part 1 · Part number" (an empty cell: not set). The Properties dialog then edits the configuration shown.
 //! - **Properties** in the panel of a studio that places instances ([`on_button`]): the
 //!   studio's own Part number, Description, Revision, Vendor, Category and custom properties
 //!   as an assembly, each a text column "Gearbox · Part number": what its row in a parent's
@@ -370,6 +370,13 @@ pub(crate) fn column_choices(
         .params
         .iter()
         .map(|p| {
+            if let ParamTarget::Property {
+                key: cadrs_core::properties::PropertyKey::Material,
+                ..
+            } = p.target
+            {
+                return material_names(doc);
+            }
             let ParamTarget::InstanceInput {
                 instance,
                 input: of,
@@ -394,6 +401,23 @@ pub(crate) fn column_choices(
             }
         })
         .collect()
+}
+
+/// The materials a Material column offers: the bundled library's, then the document's
+/// libraries'.
+fn material_names(doc: &cadrs_core::Document) -> Vec<String> {
+    let mut out: Vec<String> = cadrs_core::material::search("")
+        .iter()
+        .map(|m| m.name.to_string())
+        .collect();
+    for l in &doc.material_libraries {
+        for m in &l.materials {
+            if !out.contains(&m.name) {
+                out.push(m.name.clone());
+            }
+        }
+    }
+    out
 }
 
 fn rebuild(world: &mut World) {
@@ -563,6 +587,9 @@ fn rebuild(world: &mut World) {
                         },
                     },
                 );
+            }
+            if !c.inputs.is_empty() {
+                config_table::spawn_rules(b, &t, &c);
             }
         });
     }
@@ -1225,7 +1252,7 @@ pub fn configure_assembly_action(world: &mut World, targets: &[ParamTarget], ite
 // ---- Configure ▸ (the part menu) -----------------------------------------------------------
 
 /// The part menu's **Configure ▸** entries for `part`'s properties (Name, Part number, …,
-/// custom ones; not Mass, Unit of measure, Material or Appearance): item `part-configure-<p>`
+/// custom ones, Material, Appearance; not Mass or Unit of measure): item `part-configure-<p>`
 /// (or `part-configure-<p>-<i>` with several Lists and Checkboxes), `p` indexing
 /// [`cfg::configurable_properties`] and `i` the table inputs. A ✓ on the configured ones.
 pub fn configure_property_entries(

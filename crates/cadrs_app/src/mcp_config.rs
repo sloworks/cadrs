@@ -333,6 +333,11 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
         "part_studio": el.name,
         "inputs": inputs,
         "active": values_json(c, &c.active),
+        "rules": c.rules.iter().map(|r| json!({
+            "name": r.name,
+            "enabled": r.enabled,
+            "rule": c.rule_text(r),
+        })).collect::<Vec<_>>(),
         "shows": c.describe(&c.active),
         "problem": c.problem(),
         "configurable": configurable,
@@ -357,6 +362,9 @@ fn build(
         active: old.active.clone(),
         // (The parts' properties per configuration are kept.)
         part_properties: old.part_properties.clone(),
+        // (Rules are kept where their inputs still are, or replaced by `rules`.)
+        rules: old.rules.clone(),
+        materials: old.materials.clone(),
     };
     for s in specs {
         let before = old.input_named(&s.name);
@@ -507,6 +515,20 @@ pub fn set_configuration(world: &mut World, p: &tools::SetConfiguration) -> Resu
     let units = units(world);
     let (element, el) = studio_el(world, p.part_studio.as_deref())?;
     let mut c = build(world, &el, &p.inputs, &units)?;
+    if let Some(rules) = &p.rules {
+        c.rules.clear();
+        for r in rules {
+            let (when, then) = c
+                .parse_rule(&r.rule, &units)
+                .map_err(|e| format!("{}: {e}", r.rule))?;
+            c.rules.push(cfg::ConfigRule {
+                name: r.name.clone().unwrap_or_default(),
+                enabled: r.enabled.unwrap_or(true),
+                when,
+                then,
+            });
+        }
+    }
     if let Some(map) = &p.active {
         c.active = values_of(&c, map, &c.active)?;
     }
