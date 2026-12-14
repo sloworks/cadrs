@@ -112,8 +112,8 @@ checked against the part's `ValueLimits` when it is evaluated (`assembly_targets
 refused through `configuration::take_breaches` in `History::execute`): in the row shown and
 when a row is picked. A cell typed into a row not shown is stored unchecked.
 
-- **Wanted:** every row checked when a cell is typed, and the part's limits shown beside the
-  column.
+- **Wanted:** every row checked when a cell is typed, and the part's range shown beside the
+  column (its allowed values are a drop-down already).
 
 ### ☐ An instance's Value input can't be typed from its menu
 The instance menu's **Configuration ▸** (`configuration_ui::instance_menu_item`) lists Lists and
