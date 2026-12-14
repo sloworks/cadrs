@@ -52,9 +52,9 @@ package carries no part properties, so every part number needs its own price lin
   The manufacturing BOM gets no price columns.
 - **Done when:** a `product_package` test with a combined Price code for CPQ asserts the resolved value
   and an Area m² reach each part's `properties`.
-- **Known:** Markku, 2026-12-14: price codes are part properties named "Price code for CPQ" (a plain "Price code"
-  is not read), not BOM columns. The CPQ reads
-  `parts.<id>.properties` "Price code for CPQ" and "Area m²" (plain or `{value, unit}`) for the row
+- **Known:** Markku, 2026-12-14: price codes are part properties named "Price code for CPQ", not
+  BOM columns; the CPQ still reads the older name "Price code" when it is missing or empty, so
+  older packages work. The CPQ reads `parts.<id>.properties` "Price code for CPQ" and "Area m²" (plain or `{value, unit}`) for the row
   listing that part id, else the row's cells, else the part number (sloworks/cadrs-cpq
   `docs/package-format.md`). Combined values resolve through `properties::text`. Needs the
   `parts` map and row part ids of the viewer entry above.
