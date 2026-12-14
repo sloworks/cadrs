@@ -256,9 +256,19 @@ impl Configuration {
                     }
                 }
                 InputKind::Checkbox { .. } => {}
-                InputKind::Value { .. } => {
+                InputKind::Value {
+                    kind,
+                    default,
+                    limits,
+                } => {
                     if !input.params.is_empty() {
                         return Some(format!("{}: a value has no table", input.name));
+                    }
+                    if let Some(p) = limits.problem(*kind) {
+                        return Some(format!("{}: {p}", input.name));
+                    }
+                    if let Err(e) = limits.check(*default, *kind) {
+                        return Some(format!("{}: the default {e}", input.name));
                     }
                 }
             }
@@ -455,7 +465,11 @@ impl ConfigInput {
         Self {
             id: ConfigInputId::new(),
             name: name.into(),
-            kind: InputKind::Value { kind, default },
+            kind: InputKind::Value {
+                kind,
+                default,
+                limits: ValueLimits::default(),
+            },
             params: Vec::new(),
             no_variable: false,
         }
@@ -509,8 +523,20 @@ impl ConfigInput {
         }
     }
 
-    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value).
+    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value, a
+    /// Value outside its limits).
     pub fn check_value(&self, value: &InputValue) -> Result<(), String> {
+        self.check_kind(value)?;
+        match (&self.kind, value) {
+            (InputKind::Value { kind, limits, .. }, InputValue::Number(x)) => limits
+                .check(*x, *kind)
+                .map_err(|e| format!("{}: {e}", self.name)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `value` is of its kind and names a row it has, limits aside.
+    fn check_kind(&self, value: &InputValue) -> Result<(), String> {
         match (&self.kind, value) {
             (InputKind::List { rows, .. }, InputValue::Row(r)) => rows
                 .iter()
@@ -526,8 +552,9 @@ impl ConfigInput {
     /// Its value as the features see it: `value`, or its default where `value` is missing or
     /// doesn't fit.
     pub fn resolve_value(&self, value: Option<&InputValue>) -> Resolved {
+        // A value saved before its limits were set still builds as it was.
         let value = value
-            .filter(|v| self.check_value(v).is_ok())
+            .filter(|v| self.check_kind(v).is_ok())
             .cloned()
             .unwrap_or_else(|| self.default_value());
         match (&self.kind, value) {
@@ -573,7 +600,87 @@ pub enum InputKind {
         /// mm, degrees or a number.
         #[serde(default)]
         default: f64,
+        #[serde(default, skip_serializing_if = "ValueLimits::is_none")]
+        limits: ValueLimits,
     },
+}
+
+/// What a Value input may be set to: a range (ends included) and a list of allowed values, in
+/// mm, degrees or a number. A value set outside them is refused (the Configuration panel, an
+/// instance's configuration, MCP).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ValueLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// Empty: any value in the range.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<f64>,
+}
+
+impl ValueLimits {
+    pub fn is_none(&self) -> bool {
+        self.min.is_none() && self.max.is_none() && self.allowed.is_empty()
+    }
+
+    /// Why `x` breaks them ("450 mm is above the maximum, 400 mm"), for a Value of `kind`.
+    pub fn check(&self, x: f64, kind: ValueKind) -> Result<(), String> {
+        let show = |v: f64| kind.plain(v);
+        if let Some(min) = self.min
+            && x < min - same_tolerance(min)
+        {
+            return Err(format!("{} is below the minimum, {}", show(x), show(min)));
+        }
+        if let Some(max) = self.max
+            && x > max + same_tolerance(max)
+        {
+            return Err(format!("{} is above the maximum, {}", show(x), show(max)));
+        }
+        if !self.allowed.is_empty() && !self.allowed.iter().any(|a| same_number(*a, x)) {
+            let list: Vec<String> = self.allowed.iter().map(|a| show(*a)).collect();
+            return Err(format!(
+                "{} is not one of the allowed values ({})",
+                show(x),
+                list.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// Why they can't be used (a minimum above the maximum, an allowed value outside them).
+    pub fn problem(&self, kind: ValueKind) -> Option<String> {
+        let all = self.min.iter().chain(&self.max).chain(&self.allowed);
+        if all.clone().any(|x| !x.is_finite()) {
+            return Some("a limit is not a number".into());
+        }
+        if let (Some(min), Some(max)) = (self.min, self.max)
+            && min > max
+        {
+            return Some(format!(
+                "the minimum, {}, is above the maximum, {}",
+                kind.plain(min),
+                kind.plain(max)
+            ));
+        }
+        let range = ValueLimits {
+            allowed: Vec::new(),
+            ..self.clone()
+        };
+        self.allowed
+            .iter()
+            .find_map(|a| range.check(*a, kind).err())
+            .map(|e| format!("an allowed value: {e}"))
+    }
+}
+
+/// Equal up to rounding: 1 cm and 10 mm, both stored in mm, are one value.
+fn same_number(a: f64, b: f64) -> bool {
+    (a - b).abs() <= same_tolerance(a)
+}
+
+fn same_tolerance(x: f64) -> f64 {
+    1e-9 * x.abs().max(1.0)
 }
 
 impl InputKind {
@@ -1413,6 +1520,223 @@ pub fn activate(
     crate::commands::refresh_studio(doc, element);
     refresh_assembly(doc, element, true);
     Ok(())
+}
+
+thread_local! {
+    /// Values an assembly gave an instance's input that the input's limits refused, since
+    /// [`take_breaches`] last ran.
+    static BREACHES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records a value an instance's input refused (kept: the first few).
+pub(crate) fn note_breach(why: String) {
+    BREACHES.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.len() < 8 {
+            b.push(why);
+        }
+    });
+}
+
+/// The values refused since the last call ([`note_breach`]), cleared.
+pub fn take_breaches() -> Vec<String> {
+    BREACHES.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+/// The parameters that read a Value input's `#name` as a whole (a field typed `#Length`):
+/// (studio, parameter, input).
+pub fn value_readers(doc: &Document) -> Vec<(ElementId, ParamTarget, ConfigInputId)> {
+    let mut out = Vec::new();
+    for el in &doc.elements {
+        let values: Vec<&ConfigInput> = el
+            .configuration
+            .inputs
+            .iter()
+            .filter(|i| matches!(i.kind, InputKind::Value { .. }))
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        let features = el.features();
+        for f in features {
+            for t in configurable(f) {
+                if matches!(t, ParamTarget::Suppressed { .. }) {
+                    continue;
+                }
+                if let Some(i) = values.iter().find(|i| is_bound(&t, &i.name, features)) {
+                    out.push((el.id, t, i.id));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The parameters of `features` that read `#name` as a whole.
+pub fn readers_of(features: &[Feature], name: &str) -> Vec<ParamTarget> {
+    features
+        .iter()
+        .flat_map(configurable)
+        .filter(|t| !matches!(t, ParamTarget::Suppressed { .. }) && is_bound(t, name, features))
+        .collect()
+}
+
+/// Whether the parameter `target` of `el` reads the input `input`'s `#name`.
+pub fn reads_input(el: &Element, target: &ParamTarget, input: ConfigInputId) -> bool {
+    el.configuration
+        .input(input)
+        .is_some_and(|i| is_bound(target, &i.name, el.features()))
+}
+
+/// After a command: a parameter that read a Value input (`readers`, from before it) and was
+/// typed over with a plain value gives that value to the input in the configuration shown and
+/// reads `#name` again, as a List's column does. A value outside the input's limits refuses the
+/// command.
+pub fn follow_value_edits(
+    doc: &mut Document,
+    readers: &[(ElementId, ParamTarget, ConfigInputId)],
+) -> Result<(), CommandError> {
+    let mut shown: Vec<(ElementId, ConfigValues)> = Vec::new();
+    for (element, target, input) in readers {
+        let Some(el) = doc.element(*element) else {
+            continue;
+        };
+        let Some(i) = el.configuration.input(*input) else {
+            continue;
+        };
+        let InputKind::Value { kind, .. } = i.kind else {
+            continue;
+        };
+        let features = el.features();
+        if is_bound(target, &i.name, features) {
+            continue;
+        }
+        let Some(CellValue::Expr(e)) = current(target, features, &[], &[]) else {
+            continue;
+        };
+        let Some(q) = target.quantity(features).filter(|q| kind.fits(*q)) else {
+            continue;
+        };
+        // Wired to something else (`#Length * 2`, another variable): left as typed.
+        if e.contains('#') {
+            continue;
+        }
+        let Ok(x) = doc.units.eval(&e, q) else {
+            continue;
+        };
+        // The value it shows: disconnected ([`ConnectValue`]), not edited.
+        if matches!(i.resolve_value(el.configuration.active.get(*input)),
+            Resolved::Number(v) if same_number(v, x))
+        {
+            continue;
+        }
+        let value = InputValue::Number(x);
+        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let name = i.name.clone();
+        let k = match shown.iter().position(|(e, _)| e == element) {
+            Some(k) => k,
+            None => {
+                shown.push((*element, el.configuration.active.clone()));
+                shown.len() - 1
+            }
+        };
+        shown[k].1.set(*input, value);
+        if let Some(el) = doc.element_mut(*element)
+            && let ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } = &mut el.kind
+        {
+            bind(target, &name, features, suppressed);
+        }
+    }
+    for (element, values) in shown {
+        activate(doc, element, &values)?;
+    }
+    Ok(())
+}
+
+/// Makes the parameter `target` read the Value input `input` (`#name`), the input taking the
+/// value it has now in the configuration shown (refused outside the input's limits); when it
+/// reads it already, it keeps the value it shows and no longer does.
+#[derive(Debug, Clone)]
+pub struct ConnectValue {
+    pub element: ElementId,
+    pub input: ConfigInputId,
+    pub target: ParamTarget,
+}
+
+impl Command for ConnectValue {
+    fn label(&self) -> String {
+        "Configure parameter".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let units = doc.units;
+        let el = doc
+            .element(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        let i = el
+            .configuration
+            .input(self.input)
+            .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?;
+        let InputKind::Value { kind, .. } = i.kind else {
+            return Err(CommandError::Invalid(format!("{} is not a Value", i.name)));
+        };
+        let name = i.name.clone();
+        let features = el.features();
+        let q = self
+            .target
+            .quantity(features)
+            .ok_or_else(|| CommandError::Invalid("no such parameter".into()))?;
+        if !kind.fits(q) {
+            return Err(CommandError::Invalid(format!(
+                "{name} is a {}; the parameter isn't",
+                kind.label()
+            )));
+        }
+        if is_bound(&self.target, &name, features) {
+            let x = match i.resolve_value(el.configuration.active.get(self.input)) {
+                Resolved::Number(x) => x,
+                _ => 0.0,
+            };
+            let value = CellValue::Expr(plain(x, q));
+            if let Some(el) = doc.element_mut(self.element)
+                && let ElementKind::PartStudio {
+                    features,
+                    suppressed,
+                    ..
+                } = &mut el.kind
+            {
+                unbind(&self.target, &value, features, suppressed, &units);
+            }
+            crate::commands::refresh_studio(doc, self.element);
+            return Ok(());
+        }
+        let Some(CellValue::Expr(e)) = current(&self.target, features, &[], &[]) else {
+            return Err(CommandError::Invalid("no such parameter".into()));
+        };
+        let x = units
+            .eval(&e, q)
+            .map_err(|_| CommandError::Invalid(format!("{e} is not a plain value")))?;
+        let value = InputValue::Number(x);
+        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let mut values = el.configuration.active.clone();
+        values.set(self.input, value);
+        if let Some(el) = doc.element_mut(self.element)
+            && let ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } = &mut el.kind
+        {
+            bind(&self.target, &name, features, suppressed);
+        }
+        activate(doc, self.element, &values)
+    }
 }
 
 /// Brings a studio's instances and mates up to its variables ([`assembly_targets::refresh`];
@@ -2475,6 +2799,9 @@ impl Command for EditConfiguration {
         if let Some(p) = configuration.problem() {
             return Err(CommandError::Invalid(p));
         }
+        if let Some(p) = limits_broken(doc, self.element, &configuration) {
+            return Err(CommandError::Invalid(p));
+        }
         if let Some(n) = configuration.names().iter().find(|n| taken.contains(n)) {
             return Err(CommandError::Invalid(format!("#{n} is already a variable")));
         }
@@ -2717,6 +3044,34 @@ impl Command for RenameConfigName {
         refresh_assembly(doc, self.element, false);
         Ok(())
     }
+}
+
+/// Why new limits can't be set: the configuration shown, or an assembly instance's, has a
+/// value they refuse.
+fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option<String> {
+    let instances = doc
+        .elements
+        .iter()
+        .filter_map(|e| Some((e, e.assembly_model()?)))
+        .flat_map(|(e, a)| a.instances.iter().map(move |i| (e, i)))
+        .filter_map(|(e, i)| {
+            let ic = i.configuration.as_ref()?;
+            (ic.studio == studio).then_some((Some(e.name.as_str()), &ic.values))
+        });
+    for (place, values) in std::iter::once((None, &c.active)).chain(instances) {
+        for input in &c.inputs {
+            let Some(v) = values.get(input.id) else {
+                continue;
+            };
+            if let Err(e) = input.check_value(v) {
+                return Some(match place {
+                    None => format!("{e} in the configuration shown"),
+                    Some(a) => format!("{e} in an instance in {a}"),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Picks the configuration a Part Studio shows.

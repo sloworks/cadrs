@@ -98,6 +98,36 @@ of a copied multi-point Hole (`PatternFeature::skipped_members`) are in; tests i
   or the centre of the features' faces) along the direction.
 - **Open:** none.
 
+## Configurations (#850)
+
+A Value input's range and allowed values are done; the rest of #850:
+
+### ☐ A rules list for configurations
+No named, ordered conditions with drive and restrict effects; spec in
+[studio/config-rules.md](studio/config-rules.md).
+
+### ☐ An assembly row that breaks a part's limits is refused only when it is shown
+An instance-input column (`ParamTarget::InstanceInput`) or a wire into an instance's input is
+checked against the part's `ValueLimits` when it is evaluated (`assembly_targets::set_input`,
+refused through `configuration::take_breaches` in `History::execute`): in the row shown and
+when a row is picked. A cell typed into a row not shown is stored unchecked.
+
+- **Wanted:** every row checked when a cell is typed, and the part's range shown beside the
+  column (its allowed values are a drop-down already).
+
+### ☐ An instance's Value input can't be typed from its menu
+The instance menu's **Configuration ▸** (`configuration_ui::instance_menu_item`) lists Lists and
+Checkboxes only; a Value is set through an assembly column or a node-view wire.
+
+### ☐ Limits on a Variable edited directly
+A Variable feature's value has no range; #850 asks that a Value input's limits can be marked to
+hold on direct Variable edits too (#849).
+
+### ☐ Material, appearance and folder columns (#850)
+A configuration can't vary a part's material or appearance, or suppress a feature folder in one
+column: `ParamTarget::Material`, `Appearance`, `FolderSuppressed` and later `FaceAppearance`, as
+#850's suggested scope lists them.
+
 ## The list and the node view
 
 ### ◐ One list for parts and instances, with folders across both

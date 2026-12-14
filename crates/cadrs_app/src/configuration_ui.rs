@@ -2,7 +2,7 @@
 //! [`cadrs_core::configuration`]).
 //!
 //! - **The Configuration panel** (the tab bar's `panel-configuration`, icon `configurations`;
-//!   Part Studios only) docks beside the viewport. **Add input** adds a **List** or a
+//!   Part Studios only) docks beside the viewport. **Add input** adds a **List**, a **Value** or a
 //!   **Checkbox**, its name open for editing. Each input has its title (a menu: **Rename**,
 //!   **Move up**, **Move down**, **Delete**, and for a Checkbox **Checked by default**) and its
 //!   configuration table, the same one the node view's input nodes show
@@ -35,7 +35,7 @@
 //!   node view at its cell, outlined red in both, the panel's focused to be typed in.
 //!
 //! Names: the panel `configuration-panel` (`configuration-panel-close`), `configuration-add-input`
-//! (its menu's `configuration-add-list`, `-checkbox`), `configuration-properties` (its menu's
+//! (its menu's `configuration-add-list`, `-checkbox`, `-value`), `configuration-properties` (its menu's
 //! `configuration-property-configure-<p>`), the scrolled tables
 //! `configuration-scroll`, each input's title `configuration-input-<k>`, its table's controls
 //! `configuration-config-<input>-…` and `configuration-output-<name>-…`
@@ -357,6 +357,45 @@ pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInp
         .collect()
 }
 
+/// Each column's choices: an instance's Value input with allowed values offers them, as typed
+/// ("100 mm"); empty, any value.
+pub(crate) fn column_choices(
+    world: &World,
+    element: ElementId,
+    input: &ConfigInput,
+) -> Vec<Vec<String>> {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let el = doc.element(element);
+    input
+        .params
+        .iter()
+        .map(|p| {
+            let ParamTarget::InstanceInput {
+                instance,
+                input: of,
+                ..
+            } = p.target
+            else {
+                return Vec::new();
+            };
+            let Some(child) = el
+                .and_then(|e| e.assembly.instance(instance))
+                .and_then(|i| cfg::assembly_targets::source_configuration(doc, i))
+            else {
+                return Vec::new();
+            };
+            match child.input(of).map(|i| &i.kind) {
+                Some(InputKind::Value { kind, limits, .. }) => limits
+                    .allowed
+                    .iter()
+                    .map(|a| config_table::show_number(&doc.units, *kind, *a))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+        .collect()
+}
+
 fn rebuild(world: &mut World) {
     let Some((element, el)) = studio(world) else {
         return;
@@ -373,6 +412,11 @@ fn rebuild(world: &mut World) {
         .iter()
         .map(|i| column_labels(world, element, i))
         .collect();
+    let choices: Vec<Vec<Vec<String>>> = c
+        .inputs
+        .iter()
+        .map(|i| column_choices(world, element, i))
+        .collect();
     // (An output's kind and label follow the feature it configures.)
     let outputs: Vec<(cfg::ColumnKind, &String)> = c
         .inputs
@@ -383,7 +427,7 @@ fn rebuild(world: &mut World) {
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
     let key = PanelKey(format!(
-        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}",
+        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",
         own.len()
     ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
@@ -509,6 +553,7 @@ fn rebuild(world: &mut World) {
                         features: &features,
                         settings: &settings,
                         labels: &labels[k],
+                        choices: &choices[k],
                         units,
                         problem,
                         link: config_table::ColumnsLink {
@@ -706,6 +751,7 @@ pub fn add_input(world: &mut World, kind: &str) -> Option<ConfigInputId> {
         .collect();
     let input = match kind {
         "list" => ConfigInput::list(&free_name(&taken, "Configuration"), &["Default"]),
+        "value" => ConfigInput::value(&free_name(&taken, "Value"), cfg::ValueKind::Length, 0.0),
         _ => ConfigInput::checkbox(&free_name(&taken, "Checkbox"), false),
     };
     let id = input.id;
@@ -771,7 +817,8 @@ fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             .min_width(160.0)
             .item_height(22.0)
             .item(MenuItem::new("configuration-add-list", tr("config-list")).icon("list"))
-            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"));
+            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"))
+            .item(MenuItem::new("configuration-add-value", tr("config-value")).icon("variables"));
         open_menu_at(world, at, menu, PanelMenu::AddInput);
     });
 }
@@ -881,6 +928,9 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
         (PanelMenu::AddInput, "configuration-add-checkbox") => {
             add_input(world, "checkbox");
         }
+        (PanelMenu::AddInput, "configuration-add-value") => {
+            add_input(world, "value");
+        }
         (PanelMenu::Properties, item) => {
             let Some((_, el)) = studio(world) else {
                 return;
@@ -951,7 +1001,12 @@ pub fn configure_entries(el: &Element, feature: FeatureId) -> Option<MenuItem> {
         .filter(|(_, t)| !matches!(t, ParamTarget::Suppressed { .. }))
         .map(|(p, t)| {
             let label = param_label(t, el);
-            let by = c.param(t).map(|(i, _)| i.id);
+            let by = c.param(t).map(|(i, _)| i.id).or_else(|| {
+                c.inputs
+                    .iter()
+                    .find(|i| cfg::reads_input(el, t, i.id))
+                    .map(|i| i.id)
+            });
             if inputs.len() > 1 {
                 MenuItem::new(format!("feature-configure-{p}"), label)
                     .checked(by.is_some())
@@ -1052,8 +1107,30 @@ fn configure_target(
     target: ParamTarget,
     input: Option<usize>,
 ) {
-    // Configured already (by this input, or by any when none is named): removed.
     let named = input.and_then(|k| table_inputs(&el.configuration).get(k).map(|i| i.id));
+    // A Value input: the parameter reads its `#name` (or no longer does).
+    let value = named
+        .or_else(|| table_inputs(&el.configuration).first().map(|i| i.id))
+        .filter(|id| {
+            matches!(
+                el.configuration.input(*id).map(|i| &i.kind),
+                Some(InputKind::Value { .. })
+            )
+        });
+    if let Some(input) = value {
+        if run(
+            world,
+            &cfg::ConnectValue {
+                element,
+                input,
+                target,
+            },
+        ) {
+            *world.resource_mut::<SidePanel>() = SidePanel::Configuration;
+        }
+        return;
+    }
+    // Configured already (by this input, or by any when none is named): removed.
     if let Some((by, _)) = el.configuration.param(&target)
         && named.is_none_or(|i| i == by.id)
     {

@@ -26,6 +26,26 @@ A configured Part Studio shows its configuration at the top of the feature list,
 value in one line ("M8, 40, A4"); its tooltip names each input. Click it to open the
 **Configuration** panel and pick another.
 
+A Value input (a Length, an Angle or a Number; **Add input ▸ Value** in the panel) can be
+limited under its row in the panel:
+**limits** take a minimum and a maximum (ends included; empty, no limit) and **allowed** a list
+of the only values it may take, separated by `;` (`100 mm; 200 mm; 400 mm`). With allowed values
+the value is picked from a drop-down. A value outside the limits is refused, in the panel, for an
+assembly instance and through MCP, and the configuration stays as it was; so are limits that
+the value shown or an instance's value breaks. The default moves into new limits.
+
+To make a feature use a Value input, right-click the feature in the list ▸ **Configure** ▸ the
+field (Depth, or a sketch's D1, D2…) ▸ the input; or type `#Length` (the input's name) in the
+field. The panel lists what uses each input under it. A value typed in such a field afterwards
+sets the input in the configuration shown, and is refused outside its limits. Picking the same
+entry again disconnects the field, which keeps its value. The sketch option **Show dimension
+names** shows each dimension's name (D1, D2…) beside its value.
+
+In an assembly, a part's limits hold too: a configuration column or a wire that gives an
+instance's Value input a value outside the part's limits is refused, and so is picking an
+assembly configuration whose row does. Where the part's input has allowed values, the
+assembly's column offers them in a drop-down in each row.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a
