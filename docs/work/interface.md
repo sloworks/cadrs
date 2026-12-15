@@ -39,19 +39,15 @@ Import…** of a `.cadrs` file doesn't ask.
   `RenumberParts` renumbers what it lists. The import goes through `tab_clipboard::paste_package`.
 - **Open:** whether an import should ask at all (default: yes, as Paste does).
 
-### ☐ Renaming a custom property leaves `{old name}` in some texts
-Properties ▸ a custom property's pencil (`RenamePropertyDefinition`) rewrites `{old name}` in
-the document's property values and drawing title blocks only; elsewhere the old name stays and
-reads nothing.
+### ☐ A renamed custom property's remembered values stay under its old name
+The Properties dialog's value drop-down (`cadrs_core::property_values`) keeps values by property
+name across documents, so after a rename the new name starts with an empty list.
 
-- **Wanted:** every place that names the property in braces follows the rename.
-- **Done when:** a test renames a property named in each place below and every text reads the
-  new name.
-- **Known:** not followed: sheet notes, configuration table values, the export file name in
-  Preferences ▸ Exports (the person's, not the document's), and the remembered values
-  (`cadrs_core::property_values`, kept by name across documents, so the old name's list stays).
-- **Open:** whether the export file name should follow (default: no, it may serve other
-  documents).
+- **Wanted:** the new name offers the values the old name had.
+- **Done when:** a scenario saves a value, renames the property and finds the value in its list.
+- **Known:** the old name's list may still serve other documents that have a property of that
+  name.
+- **Open:** copy the list to the new name, or move it (default: copy).
 
 ### ◐ The graphics-trouble messages are untried on Windows' software renderer
 A start on a software renderer opens *No graphics card driver*, and a renderer out of memory

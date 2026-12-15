@@ -1307,6 +1307,56 @@ fn rename_in(text: &mut String, old: &str, new: &str) {
     }
 }
 
+/// Calls `f` with every property value set of `doc`: parts (and their per-configuration
+/// values), assemblies, their items, and standard content.
+fn for_each_properties(doc: &mut Document, mut f: impl FnMut(&mut Properties)) {
+    let elements = doc
+        .elements
+        .iter_mut()
+        .chain(doc.standard_content.iter_mut().map(|s| &mut s.element));
+    for e in elements {
+        if let Some(props) = e.part_props_mut() {
+            for p in props.iter_mut() {
+                f(&mut p.properties);
+            }
+        }
+        if let Some(a) = e.assembly_model_mut() {
+            f(&mut a.properties);
+            for i in &mut a.items {
+                f(&mut i.properties);
+            }
+        }
+        for c in &mut e.configuration.part_properties {
+            f(&mut c.properties);
+        }
+    }
+}
+
+/// Calls `f` with every configuration table column of `doc`.
+fn for_each_config_input(
+    doc: &mut Document,
+    mut f: impl FnMut(&mut crate::configuration::ConfigInput),
+) {
+    let elements = doc
+        .elements
+        .iter_mut()
+        .chain(doc.standard_content.iter_mut().map(|s| &mut s.element));
+    for e in elements {
+        for i in &mut e.configuration.inputs {
+            f(i);
+        }
+    }
+}
+
+/// The property a configuration table column sets, if any.
+fn column_property(target: &crate::configuration::ParamTarget) -> Option<PropertyKey> {
+    use crate::configuration::ParamTarget;
+    match target {
+        ParamTarget::Property { key, .. } | ParamTarget::AssemblyProperty { key } => Some(*key),
+        _ => None,
+    }
+}
+
 fn rename_in_props(p: &mut Properties, old: &str, new: &str) {
     for t in [
         &mut p.part_number,
@@ -1349,8 +1399,8 @@ fn rename_in_title(t: &mut cadrs_drawing::title_block::TitleProps, old: &str, ne
 }
 
 /// Renames a custom property definition. Its values stay (they are kept by id), and `{old name}`
-/// in the document's property values and drawing title blocks becomes `{new name}`. One undo
-/// step.
+/// in the document's property values, configuration table cells and drawing title blocks
+/// becomes `{new name}`. One undo step.
 #[derive(Debug, Clone)]
 pub struct RenamePropertyDefinition {
     pub id: PropertyDefId,
@@ -1380,16 +1430,20 @@ impl Command for RenamePropertyDefinition {
         {
             d.name = new.clone();
         }
-        // A drawing's own property of the old name wins over the part's, so it isn't renamed.
-        for e in &mut doc.elements {
-            if let Some(props) = e.part_props_mut() {
-                for p in props.iter_mut() {
-                    rename_in_props(&mut p.properties, &old, &new);
+        for_each_properties(doc, |p| rename_in_props(p, &old, &new));
+        for_each_config_input(doc, |i| {
+            for p in &mut i.params {
+                if column_property(&p.target).is_some_and(|k| k.is_text()) {
+                    for v in &mut p.values {
+                        if let crate::configuration::CellValue::Expr(t) = v {
+                            rename_in(t, &old, &new);
+                        }
+                    }
                 }
             }
-            if let Some(a) = e.assembly_model_mut() {
-                rename_in_props(&mut a.properties, &old, &new);
-            }
+        });
+        // A drawing's own property of the old name wins over the part's, so it isn't renamed.
+        for e in &mut doc.elements {
             if let ElementKind::Drawing(d) = &mut e.kind
                 && !d
                     .title
@@ -1400,18 +1454,12 @@ impl Command for RenamePropertyDefinition {
                 rename_in_title(&mut d.title, &old, &new);
             }
         }
-        for s in &mut doc.standard_content {
-            if let Some(props) = s.element.part_props_mut() {
-                for p in props.iter_mut() {
-                    rename_in_props(&mut p.properties, &old, &new);
-                }
-            }
-        }
         Ok(())
     }
 }
 
-/// Removes a custom property definition, its values and its BOM columns. One undo step.
+/// Removes a custom property definition, its values, its BOM columns and its configuration
+/// table columns. One undo step.
 #[derive(Debug, Clone)]
 pub struct RemovePropertyDefinition {
     pub id: PropertyDefId,
@@ -1434,24 +1482,19 @@ impl Command for RemovePropertyDefinition {
         for t in &mut doc.properties.bom_templates {
             t.columns.retain(|c| *c != col);
         }
+        // Every value goes: a property added later may get the same id.
+        for_each_properties(doc, |p| p.custom.retain(|(d, _)| *d != id));
+        for_each_config_input(doc, |i| {
+            i.params
+                .retain(|p| column_property(&p.target) != Some(PropertyKey::Custom(id)))
+        });
         let mut studios: Vec<ElementId> = Vec::new();
         for e in &mut doc.elements {
-            if let Some(props) = e.part_props_mut() {
-                for p in props.iter_mut() {
-                    p.properties.custom.retain(|(d, _)| *d != id);
-                }
+            if e.part_props_mut().is_some() {
                 studios.push(e.id);
             }
             if let Some(a) = e.assembly_model_mut() {
-                a.properties.custom.retain(|(d, _)| *d != id);
                 a.bom.columns.retain(|c| *c != col);
-            }
-        }
-        for s in &mut doc.standard_content {
-            if let Some(props) = s.element.part_props_mut() {
-                for p in props.iter_mut() {
-                    p.properties.custom.retain(|(d, _)| *d != id);
-                }
             }
         }
         for s in studios {

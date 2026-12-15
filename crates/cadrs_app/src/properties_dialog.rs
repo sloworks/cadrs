@@ -9,7 +9,8 @@
 //! swatch, the Mass with its **Override**, an assembly's **Subassembly BOM behavior** (A20.5)
 //! and the document's custom properties, with **Add property** (a name and a kind: Text,
 //! Number, Boolean) under them; each custom property's pencil renames it (its values stay) and
-//! its bin removes it with its values, after asking. **Save** writes every changed value as one undo step
+//! its bin removes it with its values, after asking. A rename also rewrites `{old name}` in
+//! Preferences › Exports' file name. **Save** writes every changed value as one undo step
 //! ([`SetProperties`]); the BOM shows them at once (two-way, A20.10).
 //!
 //! Description, Revision, Vendor and the text and number custom properties offer the values
@@ -818,9 +819,19 @@ fn rename_property(world: &mut World) {
         .map(|(_, t)| t.value().to_string())
         .unwrap_or_default();
     let draft = read_draft(world);
+    let old = world
+        .resource::<ActiveDocument>()
+        .doc
+        .properties
+        .definition(id)
+        .map(|d| d.name.clone())
+        .unwrap_or_default();
     let result = world
         .resource_mut::<ActiveDocument>()
-        .execute(&RenamePropertyDefinition { id, name });
+        .execute(&RenamePropertyDefinition {
+            id,
+            name: name.clone(),
+        });
     if let Err(e) = result {
         let mut q = world.query_filtered::<&mut Text, With<RenameError>>();
         for mut t in q.iter_mut(world) {
@@ -829,6 +840,15 @@ fn rename_property(world: &mut World) {
         return;
     }
     close_with::<RenameDialog>(world);
+    // The export file name is the person's, so it follows outside the document's undo.
+    if let Some(mut exports) = world
+        .get_resource::<crate::auto_export::AutoExports>()
+        .map(|e| e.0.clone())
+        && let Some(n) = properties::rename_reference(&exports.name, &old, name.trim())
+    {
+        exports.name = n;
+        crate::auto_export::set(world, exports);
+    }
     rebuild(world, draft);
 }
 
