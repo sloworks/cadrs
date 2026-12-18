@@ -23,6 +23,8 @@ impl Plugin for NativeDocumentPlugin {
 #[derive(Component)]
 struct NativeExport {
     product: Option<cadrs_core::ElementId>,
+    /// The product's parts whose price code the dialog asks for, in its fields' order.
+    priced: Vec<cadrs_core::product_package::PricedPart>,
 }
 
 pub fn open_export(world: &mut World) {
@@ -52,6 +54,13 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
         return;
     };
     let base = doc.doc.name.clone();
+    let priced = product
+        .map(|id| cadrs_core::product_package::priced_parts(&doc.doc, id))
+        .unwrap_or_default();
+    let rows: Vec<(String, String)> = priced
+        .iter()
+        .map(|p| (p.name.clone(), p.code.clone()))
+        .collect();
     let (title, format, contents) = match product.and_then(|id| doc.doc.element(id)) {
         Some(studio) => (
             tr("io-product-title"),
@@ -141,6 +150,69 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                             .outline()
                             .build(t),
                     );
+                    // Each part's Price code for CPQ, which the CPQ prices it by.
+                    if !rows.is_empty() {
+                        g.spawn((
+                            t.text(
+                                tr("io-product-price-codes"),
+                                t.font_base,
+                                FontWeight::BOLD,
+                                t.foreground,
+                            ),
+                            Translated("io-product-price-codes"),
+                        ));
+                        g.spawn(t.text(
+                            tr("io-product-price-codes-hint"),
+                            t.font_sm,
+                            FontWeight::NORMAL,
+                            t.muted_foreground,
+                        ))
+                        .insert((
+                            TextLayout::new(
+                                bevy::text::Justify::Left,
+                                bevy::text::LineBreak::WordBoundary,
+                            ),
+                            Node {
+                                width: Val::Percent(100.0),
+                                min_width: Val::Px(0.0),
+                                ..default()
+                            },
+                        ));
+                        for (k, (name, code)) in rows.iter().enumerate() {
+                            g.spawn(Node {
+                                column_gap: Val::Px(8.0),
+                                align_items: AlignItems::Center,
+                                width: Val::Percent(100.0),
+                                ..default()
+                            })
+                            .with_children(|r| {
+                                r.spawn((
+                                    t.text(
+                                        name.clone(),
+                                        t.font_sm,
+                                        FontWeight::NORMAL,
+                                        t.foreground,
+                                    ),
+                                    Node {
+                                        width: Val::Px(160.0),
+                                        flex_shrink: 0.0,
+                                        overflow: Overflow::clip(),
+                                        ..default()
+                                    },
+                                ))
+                                .insert(TextLayout::no_wrap());
+                                r.spawn(
+                                    TextInput::new(format!("product-price-{k}"))
+                                        .value(code.clone())
+                                        .placeholder(tr("io-product-price-code-placeholder"))
+                                        .select_all_on_focus()
+                                        .width(Val::Percent(100.0))
+                                        .height(24.0)
+                                        .build(t),
+                                );
+                            });
+                        }
+                    }
                 });
             })
             .footer(move |f| {
@@ -157,7 +229,7 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                 );
             })
             .build(&theme),
-        NativeExport { product },
+        NativeExport { product, priced },
         DespawnOnExit(AppState::Document),
     ));
     world.flush();
@@ -191,10 +263,33 @@ fn export(world: &mut World) {
         notify(world, Notification::warning(tr("io-native-export-missing")));
         return;
     }
-    let product = {
+    let (product, priced) = {
         let mut q = world.query::<&NativeExport>();
-        q.iter(world).find_map(|d| d.product)
+        q.iter(world)
+            .find(|d| d.product.is_some())
+            .map(|d| (d.product, d.priced.clone()))
+            .unwrap_or_default()
     };
+    // Price codes typed in the dialog go into the parts first (the property added when the
+    // document has none), so the package carries them: one undo step.
+    let codes: Vec<_> = priced
+        .iter()
+        .enumerate()
+        .filter_map(|(k, p)| {
+            let typed = field(world, &format!("product-price-{k}-field"));
+            (typed.trim() != p.code.trim()).then_some((p.owner, typed))
+        })
+        .collect();
+    if !codes.is_empty()
+        && let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+        && let Err(e) = doc.execute(&cadrs_core::product_package::SetPriceCodes { codes })
+    {
+        notify(
+            world,
+            Notification::warning(tr_with("io-export-failed", &[("error", &e.to_string())])),
+        );
+        return;
+    }
     let ext = match product {
         Some(_) => cadrs_core::product_package::EXTENSION,
         None => "cadrs",

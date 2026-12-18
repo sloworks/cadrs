@@ -864,3 +864,134 @@ pub fn unpack(bytes: &[u8]) -> Result<Package, String> {
         models,
     })
 }
+
+/// The custom part property a CPQ prices a part by.
+pub const PRICE_CODE: &str = "Price code for CPQ";
+
+/// A part whose price code the publish dialog asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PricedPart {
+    pub owner: crate::properties::PropertyOwner,
+    pub name: String,
+    /// Its [`PRICE_CODE`] as typed (a combined value's `{…}` kept), empty when not set.
+    pub code: String,
+}
+
+/// The [`PRICE_CODE`] property's definition in `doc`, by name (any case).
+pub fn price_code_key(doc: &Document) -> Option<crate::properties::PropertyKey> {
+    doc.properties
+        .definitions
+        .iter()
+        .find(|d| d.name.trim().eq_ignore_ascii_case(PRICE_CODE))
+        .map(|d| crate::properties::PropertyKey::Custom(d.id))
+}
+
+/// The solid parts `studio` of `doc` builds and places, as it shows them now, each once (an
+/// instance's by its source part), with their price codes.
+pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
+    use crate::properties::{self as pr, PropertyOwner};
+    let Some(el) = doc.element(studio) else {
+        return Vec::new();
+    };
+    let key = price_code_key(doc);
+    let mut out: Vec<PricedPart> = Vec::new();
+    let mut push = |owner: PropertyOwner, build: &crate::rebuild::Build| {
+        if out.iter().any(|p| p.owner == owner) {
+            return;
+        }
+        out.push(PricedPart {
+            owner,
+            name: pr::name(doc, owner, Some(build)),
+            code: key
+                .map(|k| pr::typed(doc, owner, k, Some(build)))
+                .unwrap_or_default(),
+        });
+    };
+    if el.has_own_parts() {
+        let build = crate::rebuild::build(&el.active_features());
+        for p in build.parts.iter().filter(|p| {
+            p.kind == crate::PartKind::Solid && !crate::publish::out_of_bom(&build, p.id)
+        }) {
+            push(
+                PropertyOwner::Part {
+                    element: studio,
+                    part: p.id,
+                },
+                &build,
+            );
+        }
+    }
+    let mut builds: Vec<(ElementId, Arc<crate::rebuild::Build>)> = Vec::new();
+    for o in crate::assembly::structure::occurrences(doc, &el.assembly)
+        .iter()
+        .filter(|o| !o.own && !o.hidden)
+    {
+        let Some(source) = doc.element(o.element) else {
+            continue;
+        };
+        let build = match builds.iter().find(|(e, _)| *e == o.element) {
+            Some((_, b)) => b.clone(),
+            None => {
+                let b = crate::rebuild::build(&source.active_part_features());
+                builds.push((o.element, b.clone()));
+                b
+            }
+        };
+        if build
+            .part(o.part)
+            .is_some_and(|p| p.kind == crate::PartKind::Solid)
+        {
+            push(
+                PropertyOwner::Part {
+                    element: o.element,
+                    part: o.part,
+                },
+                &build,
+            );
+        }
+    }
+    out
+}
+
+/// Sets parts' [`PRICE_CODE`], adding the property to the document first when it has none:
+/// one undo step.
+#[derive(Debug, Clone)]
+pub struct SetPriceCodes {
+    pub codes: Vec<(crate::properties::PropertyOwner, String)>,
+}
+
+impl crate::command::Command for SetPriceCodes {
+    fn label(&self) -> String {
+        format!("Set {PRICE_CODE}")
+    }
+    fn scope(&self) -> crate::command::Scope {
+        crate::command::Scope::Whole
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), crate::command::CommandError> {
+        use crate::properties::{
+            AddPropertyDefinition, PropertyKind, PropertyValue, SetProperties,
+        };
+        let key = match price_code_key(doc) {
+            Some(k) => k,
+            None => {
+                AddPropertyDefinition {
+                    name: PRICE_CODE.into(),
+                    kind: PropertyKind::Text,
+                }
+                .apply(doc)?;
+                price_code_key(doc).ok_or_else(|| {
+                    crate::command::CommandError::Invalid(format!("no {PRICE_CODE} property"))
+                })?
+            }
+        };
+        for (owner, code) in &self.codes {
+            SetProperties {
+                owners: vec![*owner],
+                values: vec![(key, PropertyValue::Text(code.trim().to_string()))],
+                label: String::new(),
+            }
+            .apply(doc)?;
+        }
+        Ok(())
+    }
+}

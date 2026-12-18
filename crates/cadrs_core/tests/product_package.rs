@@ -397,3 +397,37 @@ fn configured_materials_appearances_and_properties_reach_the_package() {
     assert_eq!(code(0), "PLT-ABS");
     assert_eq!(code(1), "PLT-Aluminum - 1060");
 }
+
+/// Publish product package asks for each part's "Price code for CPQ": the parts are listed once
+/// each (an instance by its source part), and setting codes adds the property when the document
+/// has none, in one undo step.
+#[test]
+fn price_codes_are_listed_and_set_adding_the_property() {
+    use cadrs_core::properties::{self as pr, PropertyOwner};
+    use cadrs_core::samples::flange as fl;
+    let mut doc = fl::document().unwrap();
+    assert!(product_package::price_code_key(&doc).is_none());
+    let parts = product_package::priced_parts(&doc, fl::ASSEMBLY);
+    assert!(!parts.is_empty());
+    assert!(parts.iter().all(|p| p.code.is_empty()), "{parts:?}");
+    let mut owners: Vec<PropertyOwner> = parts.iter().map(|p| p.owner).collect();
+    owners.dedup();
+    assert_eq!(owners.len(), parts.len());
+
+    let mut h = cadrs_core::History::default();
+    let codes: Vec<(PropertyOwner, String)> = parts
+        .iter()
+        .enumerate()
+        .map(|(k, p)| (p.owner, format!(" P-{k} ")))
+        .collect();
+    h.execute(&mut doc, &product_package::SetPriceCodes { codes })
+        .unwrap();
+    let key = product_package::price_code_key(&doc).unwrap();
+    let again = product_package::priced_parts(&doc, fl::ASSEMBLY);
+    for (k, p) in again.iter().enumerate() {
+        assert_eq!(p.code, format!("P-{k}"));
+        assert_eq!(pr::typed(&doc, p.owner, key, None), format!("P-{k}"));
+    }
+    h.undo(&mut doc).unwrap();
+    assert!(product_package::price_code_key(&doc).is_none());
+}

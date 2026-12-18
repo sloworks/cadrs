@@ -6037,6 +6037,9 @@ io-product-none = No Part Studio in this document has a configuration to publish
 io-product-prebuilding = Pre-building every combination for the product package…
 # { $error } is why (an English technical message, e.g. too many combinations).
 io-product-not-prebuilt = Publishing without pre-built combinations: { $error }
+io-product-price-codes = Price code for CPQ
+io-product-price-codes-hint = What the CPQ prices each part by (else its part number). It can read other properties: TOP-{"{"}Material{"}"}. Saved as the parts' "Price code for CPQ" property.
+io-product-price-code-placeholder = Part number
 # { $path } is the file (or folder) that was written.
 io-exported-path = Exported { $path }
 # { $error } is why it failed.
