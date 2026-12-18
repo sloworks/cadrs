@@ -309,6 +309,9 @@ fn an_exploded_view_reaches_the_package() {
     let ids = node_ids(&built[0].glb);
     assert_eq!(ids.len(), 2);
     assert_eq!(c.explode.len(), 1);
+    // bom.json carries it too, for the CPQ page's viewer.
+    let bom = product_package::bom_file(&doc, fl::ASSEMBLY, c);
+    assert_eq!(bom["explode"].as_array().unwrap().len(), 1);
     let step = &c.explode[0];
     assert_eq!(step.order, 1);
     assert_eq!(step.parts.len(), 1);
