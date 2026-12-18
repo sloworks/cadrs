@@ -4,21 +4,11 @@ The package format: [`docs/product-package.md`](../product-package.md). Code:
 `cadrs_core::product_package`, `cadrs_core::prebuild` (`cadrs --prebuild`),
 `cadrs_core::configuration::rules`.
 
-### ☐ A feature folder can't be suppressed by one configuration column
-Suppressing a folder of ten features takes ten Suppressed columns (#850, #851).
-
-- **Wanted:** `ParamTarget::FolderSuppressed { folder }`: a row suppresses every feature of the
-  folder; **Configure suppression** in a folder's menu.
-- **Done when:** a configuration test suppresses a folder of two features in one row and both
-  build again in the other.
-- **Known:** folders are `ElementKind::PartStudio::folders` (`FeatureFolder::features`);
-  `is_bound`, `bind`, `unbind` and `current` in `configuration.rs` see the features only, so
-  they need the folders too. A bound column sets `suppress_by` on each feature.
-
 ### ☐ Later parts of #850
 - **Wanted:** a face's Appearance column (refused when the face is gone); limits that also hold
   when a Variable is edited directly; Configure on a multi-selection adding a column each.
-- **Known:** #850 marks these "Later".
+- **Known:** #850 marks these "Later". MCP `set_configuration` names a folder's column
+  "<folder> · Suppressed"; the configuration table has no picker for it beyond the folder's menu.
 
 ### ☐ Rules only restrict
 A rule keeps an input to values; it can't drive a value or a suppression.
