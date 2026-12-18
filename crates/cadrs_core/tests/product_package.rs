@@ -771,6 +771,47 @@ fn an_unconfigured_assembly_publishes_its_standard_content() {
 /// mate as its row says.
 #[test]
 fn a_mate_suppressed_by_configuration_reaches_each_combination() {
+    use cadrs_core::samples::flange as fl;
+    let doc = loose_flange();
+    let el = doc.element(fl::ASSEMBLY).unwrap();
+    let combos = product_package::combinations(&el.configuration).unwrap();
+    assert_eq!(combos.len(), 2);
+    for (values, want) in combos.iter().zip([false, true]) {
+        let mut d = doc.clone();
+        cadrs_core::configuration::activate(&mut d, fl::ASSEMBLY, values).unwrap();
+        let asm = &d.element(fl::ASSEMBLY).unwrap().assembly;
+        assert_eq!(asm.mate(fl::FASTENED_1).unwrap().suppressed, want);
+    }
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
+    assert_eq!(built.len(), 2);
+}
+
+/// Publishing from the combination whose mate is suppressed: building the other one solves the
+/// mate again, and the pre-build job still finishes (on the rebuild worker it waited on itself).
+#[test]
+fn a_combination_that_solves_mates_again_is_prebuilt() {
+    use cadrs_core::samples::flange as fl;
+    let mut doc = loose_flange();
+    let combos =
+        product_package::combinations(&doc.element(fl::ASSEMBLY).unwrap().configuration).unwrap();
+    cadrs_core::configuration::activate(&mut doc, fl::ASSEMBLY, &combos[1]).unwrap();
+    let job = product_package::prebuild_job(&doc, fl::ASSEMBLY).unwrap();
+    let mut built = None;
+    for _ in 0..600 {
+        if let Some(r) = job.poll() {
+            built = Some(r.expect("the job stopped").unwrap());
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let built = built.expect("pre-building did not finish in 60 s");
+    assert_eq!(built.len(), 2);
+    assert!(built.iter().all(|b| b.combination.bom.len() == 2));
+}
+
+/// The flange assembly with a "Loose" checkbox that suppresses its Fastened mate.
+fn loose_flange() -> Document {
     use cadrs_core::configuration::{ConfigureParameter, EditConfiguration, ParamTarget};
     use cadrs_core::samples::flange as fl;
     let mut doc = fl::document().unwrap();
@@ -816,16 +857,5 @@ fn a_mate_suppressed_by_configuration_reaches_each_combination() {
         },
     )
     .unwrap();
-    let el = doc.element(fl::ASSEMBLY).unwrap();
-    let combos = product_package::combinations(&el.configuration).unwrap();
-    assert_eq!(combos.len(), 2);
-    for (values, want) in combos.iter().zip([false, true]) {
-        let mut d = doc.clone();
-        cadrs_core::configuration::activate(&mut d, fl::ASSEMBLY, values).unwrap();
-        let asm = &d.element(fl::ASSEMBLY).unwrap().assembly;
-        assert_eq!(asm.mate(fl::FASTENED_1).unwrap().suppressed, want);
-    }
-    let mut r = cadrs_core::rebuild::Rebuilder::new();
-    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
-    assert_eq!(built.len(), 2);
+    doc
 }

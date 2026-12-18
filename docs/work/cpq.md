@@ -33,13 +33,6 @@ combination), else the first configured one.
 
 - **Open:** a picker in the dialog for another tab.
 
-### ☐ A configured assembly's package is not written (Markku, 2026-12-18)
-Markku's assembly with a configuration writes no package; a Part Studio's does.
-
-- **Known:** `product_package` tests prebuild a configured Assembly (flange + screw, a checkbox)
-  directly and on the rebuild worker (`prebuild_job`), and both finish.
-- **Open:** the cause; needs Markku's document and the message the app shows.
-
 ### ☐ Two pre-build outputs
 Publish product package writes each combination's BOM inline in `product.json`;
 `cadrs --prebuild` writes `<key>/model.glb`, `<key>/bom.json` and `manifest.json` with keys of
