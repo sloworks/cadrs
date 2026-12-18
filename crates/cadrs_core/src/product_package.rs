@@ -930,6 +930,65 @@ pub fn unpack(bytes: &[u8]) -> Result<Package, String> {
     })
 }
 
+/// The parts the CPQ can't price, as "combination: part" ("Size Large: Top"): those with
+/// neither a [`PRICE_CODE`] nor a part number in that combination.
+pub fn unpriced(studio: &Element, prebuilt: &[Prebuilt]) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in prebuilt {
+        let c = &p.combination;
+        let label = combination_label(studio, c);
+        for row in &c.bom {
+            let coded = row.parts.iter().any(|id| {
+                c.parts.get(id).is_some_and(|info| {
+                    info.properties
+                        .get(PRICE_CODE)
+                        .is_some_and(|v| !v.trim().is_empty())
+                        || info
+                            .part_number
+                            .as_deref()
+                            .is_some_and(|v| !v.trim().is_empty())
+                })
+            }) || row
+                .part_number
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty());
+            if !coded {
+                let line = format!("{label}: {}", row.name);
+                if !out.contains(&line) {
+                    out.push(line);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// "Configuration config2, Painted on": a combination's values by name, for a message.
+fn combination_label(studio: &Element, c: &Combination) -> String {
+    let parts: Vec<String> = studio
+        .configuration
+        .inputs
+        .iter()
+        .filter_map(|i| {
+            let v = c.values.get(&i.id.to_string())?;
+            let shown = match (&i.kind, v) {
+                (InputKind::List { rows, .. }, serde_json::Value::String(id)) => rows
+                    .iter()
+                    .find(|r| r.id.to_string() == *id)
+                    .map(|r| r.name.clone())?,
+                (_, serde_json::Value::Bool(b)) => if *b { "on" } else { "off" }.to_string(),
+                (_, v) => v.to_string(),
+            };
+            Some(format!("{} {shown}", i.name))
+        })
+        .collect();
+    if parts.is_empty() {
+        c.key.clone()
+    } else {
+        parts.join(", ")
+    }
+}
+
 /// The custom part property a CPQ prices a part by.
 pub const PRICE_CODE: &str = "Price code for CPQ";
 
