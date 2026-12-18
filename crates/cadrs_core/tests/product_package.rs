@@ -880,3 +880,106 @@ fn loose_flange() -> Document {
     .unwrap();
     doc
 }
+
+/// Markku's pricing case: a configuration with the plate alone and one with the plate and its
+/// screw. Each combination's bom.json lists every part shown, each with its Price code for CPQ.
+#[test]
+fn bom_json_lists_each_shown_part_with_its_price_code() {
+    use cadrs_core::configuration::{
+        CellValue, ConfigureParameter, EditConfiguration, ParamTarget,
+    };
+    use cadrs_core::properties::{
+        AddPropertyDefinition, PropertyKey, PropertyKind, PropertyOwner, PropertyValue,
+        SetProperties,
+    };
+    use cadrs_core::samples::flange as fl;
+    let mut doc = fl::document().unwrap();
+    let mut h = cadrs_core::History::default();
+    let price = AddPropertyDefinition::id_in(&doc);
+    h.execute(
+        &mut doc,
+        &AddPropertyDefinition {
+            name: "Price code for CPQ".into(),
+            kind: PropertyKind::Text,
+        },
+    )
+    .unwrap();
+    for (element, part, code) in [
+        (fl::FLANGE_STUDIO, fl::FLANGE_PART, "PLT"),
+        (fl::SCREW_STUDIO, fl::SCREW_PART, "SCR"),
+    ] {
+        h.execute(
+            &mut doc,
+            &SetProperties {
+                owners: vec![PropertyOwner::Part { element, part }],
+                values: vec![(PropertyKey::Custom(price), PropertyValue::Text(code.into()))],
+                label: "Set".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut config = doc.element(fl::ASSEMBLY).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Kit", &["Plate", "Plate and screw"]));
+    let kit = config.inputs[0].id;
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: fl::ASSEMBLY,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    h.execute(
+        &mut doc,
+        &ConfigureParameter {
+            element: fl::ASSEMBLY,
+            input: kit,
+            target: ParamTarget::InstanceSuppressed {
+                instance: fl::SCREW,
+            },
+            name: None,
+        },
+    )
+    .unwrap();
+    let mut config = doc.element(fl::ASSEMBLY).unwrap().configuration.clone();
+    config.input_mut(kit).unwrap().params[0].values =
+        vec![CellValue::Bool(true), CellValue::Bool(false)];
+    edit(&mut doc, &mut h, config);
+
+    let combos =
+        product_package::combinations(&doc.element(fl::ASSEMBLY).unwrap().configuration).unwrap();
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
+    let codes = |k: usize| -> Vec<(String, u64)> {
+        let c = &built[k].combination;
+        let bom = product_package::bom_file(&doc, fl::ASSEMBLY, c);
+        let mut out: Vec<(String, u64)> = bom["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let id = row["parts"][0].as_str().unwrap();
+                (
+                    bom["parts"][id]["properties"]["Price code for CPQ"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    row["quantity"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    assert_eq!(codes(0), vec![("PLT".to_string(), 1)]);
+    assert_eq!(
+        codes(1),
+        vec![("PLT".to_string(), 1), ("SCR".to_string(), 1)]
+    );
+}
