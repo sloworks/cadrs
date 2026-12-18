@@ -621,13 +621,24 @@ fn part_info(
         part: p.id,
     };
     let text = |k| Some(pr::text(doc, owner, k, Some(build))).filter(|t| !t.is_empty());
-    let properties = doc
+    let mut properties = doc
         .properties
         .all_keys()
         .into_iter()
         .filter(|k| k.is_text() && *k != PropertyKey::Name)
         .filter_map(|k| Some((k.label(&doc.properties), text(k)?)))
-        .collect();
+        .collect::<BTreeMap<_, _>>();
+    let solid = p.solid.as_arc();
+    if !properties.contains_key(AREA) {
+        if let Some(a) = flat_area_m2(solid) {
+            properties.insert(AREA.into(), a);
+        }
+    }
+    if !properties.contains_key(LENGTH) {
+        if let Some(l) = length_m(solid) {
+            properties.insert(LENGTH.into(), l);
+        }
+    }
     // A standard content part's Part number and Description are on it, not in its studio's props.
     let part_number = text(PropertyKey::PartNumber);
     row.part_number = row.part_number.take().or_else(|| part_number.clone());
@@ -644,6 +655,51 @@ fn part_info(
         volume: row.volume,
         properties,
     }
+}
+
+/// The part property the CPQ multiplies a per-m² price by.
+pub const AREA: &str = "Area m²";
+
+/// The part property the CPQ multiplies a per-metre price by.
+pub const LENGTH: &str = "Length m";
+
+/// A part's longest side in m (in its caps' frame for a flat profile), as [`flat_area_m2`]
+/// writes it; `None` for a solid with no points.
+pub fn length_m(solid: &crate::solid::Solid) -> Option<String> {
+    let mm = crate::manufacture::part_summary(solid, "", None).size[0];
+    (mm > 0.0).then(|| metres(mm / 1e3))
+}
+
+/// Up to six decimals, trailing zeros dropped.
+fn metres(v: f64) -> String {
+    let text = format!("{v:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// A part's largest flat side in m², faces in one plane facing one way added up (holes left
+/// out); `None` without a planar face.
+pub fn flat_area_m2(solid: &crate::solid::Solid) -> Option<String> {
+    use crate::solid::dot;
+    let planes: Vec<(usize, cadrs_sketch::PlaneFrame)> = solid
+        .faces
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| Some((i, f.plane?)))
+        .collect();
+    let mm2 = planes
+        .iter()
+        .map(|(_, a)| {
+            let (n, at) = (a.normal(), dot(a.origin, a.normal()));
+            planes
+                .iter()
+                .filter(|(_, b)| {
+                    dot(b.normal(), n) > 1.0 - 1e-6 && (dot(b.origin, n) - at).abs() < 1e-6
+                })
+                .map(|(j, _)| crate::manufacture::face_area(solid, *j))
+                .sum::<f64>()
+        })
+        .fold(None, |m: Option<f64>, a| Some(m.map_or(a, |m| m.max(a))))?;
+    Some(metres(mm2 / 1e6))
 }
 
 fn bom_row(
