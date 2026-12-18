@@ -707,6 +707,10 @@ fn a_finish_list_and_an_allowed_values_dimension_give_every_pairing() {
         .map(|b| format!("{:.6}", b.combination.bom[0].mass.unwrap()))
         .collect();
     assert_eq!(masses.len(), 3, "{masses:?}");
+    // No price code or part number anywhere: publishing names each combination's part.
+    let gaps = product_package::unpriced(doc.element(el).unwrap(), &built);
+    assert_eq!(gaps.len(), 6, "{gaps:?}");
+    assert!(gaps[0].starts_with("Finish Plastic, Width "), "{gaps:?}");
 }
 
 /// An Assembly with no configuration publishes as one combination, its standard content screw
@@ -982,6 +986,7 @@ fn bom_json_lists_each_shown_part_with_its_price_code() {
         codes(1),
         vec![("PLT".to_string(), 1), ("SCR".to_string(), 1)]
     );
+    assert!(product_package::unpriced(doc.element(fl::ASSEMBLY).unwrap(), &built).is_empty());
 }
 
 /// A price code typed in the publish dialog for a configured instance's part goes on the part

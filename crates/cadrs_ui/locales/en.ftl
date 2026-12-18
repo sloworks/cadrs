@@ -6043,6 +6043,7 @@ io-product-not-prebuilt = Publishing without pre-built combinations: { $error }
 io-product-price-codes = Price code for CPQ
 io-product-price-codes-hint = What the CPQ prices each part by (else its part number). It can read other properties: TOP-{"{"}Material{"}"}. Saved as the parts' "Price code for CPQ" property.
 io-product-price-code-placeholder = Part number
+io-product-unpriced = The CPQ can't price these, with no Price code for CPQ or part number: { $parts }
 # { $path } is the file (or folder) that was written.
 io-exported-path = Exported { $path }
 # { $error } is why it failed.

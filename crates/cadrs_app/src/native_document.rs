@@ -412,6 +412,11 @@ fn write_package(
             .and_then(|bytes| cadrs_core::native::write_new(&path, &bytes)),
         None => cadrs_core::native::export(&path, &doc.doc, &meta, store),
     };
+    // Parts the CPQ can't price, by combination, so the gap shows when publishing.
+    let unpriced = product
+        .and_then(|s| doc.doc.element(s))
+        .map(|el| cadrs_core::product_package::unpriced(el, prebuilt))
+        .unwrap_or_default();
     match result {
         Ok(()) => {
             notify(
@@ -421,6 +426,15 @@ fn write_package(
                     &[("path", &path.display().to_string())],
                 )),
             );
+            if !unpriced.is_empty() {
+                notify(
+                    world,
+                    Notification::warning(tr_with(
+                        "io-product-unpriced",
+                        &[("parts", &unpriced.join("; "))],
+                    )),
+                );
+            }
         }
         Err(e) => notify(
             world,
