@@ -75,6 +75,7 @@ mod part_studio_options;
 mod pattern;
 mod phone_case;
 mod picture;
+mod prebuild;
 mod product_package;
 mod publish;
 mod rebuild_stop;

@@ -376,7 +376,7 @@ pub fn combinations(config: &Configuration) -> Result<Vec<ConfigValues>, String>
 
 /// The values of a Value input pre-built: its allowed values, each whole number of a bounded
 /// whole-number range ([`MAX_COMBINATIONS`] at most), else its default.
-fn value_choices(limits: &ValueLimits, default: f64) -> Vec<f64> {
+pub fn value_choices(limits: &ValueLimits, default: f64) -> Vec<f64> {
     if !limits.allowed.is_empty() {
         return limits.allowed.clone();
     }
