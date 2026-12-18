@@ -815,7 +815,8 @@ pub fn pack(
 /// A combination's `bom.json` in the shape of the MCP `get_bom` that the CPQ prices by:
 /// `properties` (the product's Part number and Description), `parts` (each part's part number
 /// and text properties, by `extras.partId`, with "Price code for CPQ") and `rows`, one per BOM
-/// row, with its `quantity`, `parts` and `cells` by column label.
+/// row, with its `quantity`, `parts` and `cells` by column label; and its exploded view's moves
+/// (`explode`, as in [`Combination::explode`]).
 pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_json::Value {
     use crate::properties::{self as pr, PropertyKey, PropertyOwner};
     use serde_json::json;
@@ -864,6 +865,8 @@ pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_jso
         },
         "parts": parts,
         "rows": rows,
+        // The viewer's Explode button plays these; a turn (no direction) it can't, so left out.
+        "explode": c.explode.iter().filter(|s| s.direction.is_some()).collect::<Vec<_>>(),
     })
 }
 
