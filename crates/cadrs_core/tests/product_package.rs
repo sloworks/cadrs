@@ -1074,3 +1074,70 @@ fn frames_and_sheet_metal_configure_and_publish() {
     };
     assert!(vol(1) > 1.5 * vol(0), "{} {}", vol(0), vol(1));
 }
+
+/// Each combination says where it stands on the floor: the studio's plane named
+/// "cpq-floor-plane" (its normal turned toward the model); without one, nothing.
+#[cfg(feature = "brep")]
+#[test]
+fn the_floor_is_the_plane_named_cpq_floor_plane() {
+    use cadrs_core::commands::{AddFeature, RenameFeature};
+    use cadrs_core::plane::{PlaneEntity, PlaneFeature, PlaneType};
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole as wh;
+    use cadrs_core::{FeatureId, FeatureKind};
+    use cadrs_sketch::PlaneRef;
+    let mut doc = Document::new("Plate");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let publish = |doc: &Document| {
+        let combos =
+            product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+        let mut r = cadrs_core::rebuild::Rebuilder::new();
+        product_package::prebuild(&mut r, doc, el, &combos).unwrap()
+    };
+    // No plane: no floor (the CPQ stands the model on its box's lowest point).
+    assert!(product_package::floor_plane(doc.element(el).unwrap()).is_none());
+    assert!(publish(&doc)[0].combination.floor.is_none());
+    // A plane 25 mm under the Top plane, named for the floor (any case).
+    let plane = FeatureId::new();
+    h.execute(
+        &mut doc,
+        &AddFeature {
+            element: el,
+            feature: plane,
+            base_name: "Plane".into(),
+            kind: FeatureKind::Plane(PlaneFeature {
+                kind: PlaneType::Offset,
+                entities: vec![PlaneEntity::Plane(PlaneRef::Top)],
+                offset: -25.0,
+                offset_expr: "-25 mm".into(),
+                ..PlaneFeature::default()
+            }),
+        },
+    )
+    .unwrap();
+    h.execute(
+        &mut doc,
+        &RenameFeature {
+            element: el,
+            feature: plane,
+            name: "CPQ-floor-plane".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        product_package::floor_plane(doc.element(el).unwrap()),
+        Some(plane)
+    );
+    let built = publish(&doc);
+    let f = built[0].combination.floor.clone().unwrap();
+    assert_eq!(f.name, "CPQ-floor-plane");
+    assert!((f.origin[1] + 0.025).abs() < 1e-9, "{f:?}");
+    assert!((f.normal[1] - 1.0).abs() < 1e-9, "{f:?}");
+    assert!(f.x_axis[1].abs() < 1e-9, "{f:?}");
+    // As cadrs-cpq's package format names the fields, in bom.json too.
+    let bom = product_package::bom_file(&doc, el, &built[0].combination);
+    assert_eq!(bom["floor"]["name"], "CPQ-floor-plane");
+    assert!(bom["floor"]["xAxis"].is_array(), "{bom}");
+}

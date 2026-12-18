@@ -79,6 +79,75 @@ pub struct Combination {
     /// Its exploded view, when the studio has one ([`explode`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub explode: Vec<ExplodeStep>,
+    /// Where it stands on the floor ([`Floor`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<Floor>,
+}
+
+/// Where a model stands, from the studio's plane named [`FLOOR_PLANE`], in the GLB's frame
+/// (metres, +Y up), as sloworks/cadrs-cpq `docs/package-format.md` "Floor plane (room mode)"
+/// reads it. Without the plane there is none: the CPQ stands the model on its box's lowest
+/// point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Floor {
+    /// The plane's name as written in the model; not read by the CPQ.
+    pub name: String,
+    /// A point of the plane.
+    pub origin: [f64; 3],
+    /// A unit vector from the floor into the product.
+    pub normal: [f64; 3],
+    /// The plane's own x: the product's 0° direction in the room.
+    pub x_axis: [f64; 3],
+}
+
+/// The name of the plane a product stands on in the CPQ (any case).
+pub const FLOOR_PLANE: &str = "cpq-floor-plane";
+
+/// The studio's plane named [`FLOOR_PLANE`], if it has one (not suppressed).
+pub fn floor_plane(studio: &Element) -> Option<crate::ids::FeatureId> {
+    studio
+        .active_features()
+        .iter()
+        .find(|f| {
+            matches!(f.kind, crate::document::FeatureKind::Plane(_))
+                && f.name.trim().eq_ignore_ascii_case(FLOOR_PLANE)
+        })
+        .map(|f| f.id)
+}
+
+/// [`Floor`] on `plane` (model millimetres, +Z up; named `name`), its normal turned toward the
+/// middle of the combination's GLB.
+fn floor_of(glb: &[u8], name: &str, f: &cadrs_sketch::PlaneFrame) -> Floor {
+    // GLB's +Y is the Top plane's +Z; millimetres to metres.
+    let up = |v: cadrs_sketch::Vec3| [v[0], v[2], -v[1]];
+    let origin = up(f.origin.map(|c| c * 1e-3));
+    let mut normal = up(f.normal());
+    let pts: Vec<[f64; 3]> = crate::glb::read(glb)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|m| m.triangles.iter().flatten().copied())
+        .collect();
+    if let Some(&first) = pts.first() {
+        let (lo, hi) = pts.iter().fold((first, first), |(lo, hi), p| {
+            (
+                std::array::from_fn(|i| lo[i].min(p[i])),
+                std::array::from_fn(|i| hi[i].max(p[i])),
+            )
+        });
+        let side: f64 = (0..3)
+            .map(|i| ((lo[i] + hi[i]) / 2.0 - origin[i]) * normal[i])
+            .sum();
+        if side < 0.0 {
+            normal = normal.map(|c| -c);
+        }
+    }
+    Floor {
+        name: name.to_string(),
+        origin,
+        normal,
+        x_axis: up(f.u),
+    }
 }
 
 /// A step of an exploded view, in the GLB's frame: metres, +Y up.
@@ -508,11 +577,21 @@ pub fn prebuild(
             .next()
             .map(|f| f.bytes)
             .unwrap_or_default();
+        let floor = floor_plane(el).and_then(|id| {
+            let name = el.feature(id).map(|f| f.name.clone()).unwrap_or_default();
+            let plane = r
+                .rebuild(&Arc::new(el.active_features()))
+                .planes
+                .get(&id)
+                .copied()?;
+            Some(floor_of(&glb, &name, &plane))
+        });
         out.push(Prebuilt {
             combination: Combination {
                 values: json_values(el, values),
                 model: format!("combinations/{key}/model.glb"),
                 explode: explode(el, &occurrences),
+                floor,
                 key,
                 bom,
                 parts,
@@ -868,6 +947,16 @@ pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_jso
         // The viewer's Explode button plays these: moves and turns.
         "explode": c.explode,
     })
+    .as_object()
+    .cloned()
+    .map(|mut o| {
+        // Where the model stands on the floor (none without a cpq-floor-plane).
+        if let Some(f) = &c.floor {
+            o.insert("floor".into(), json!(f));
+        }
+        serde_json::Value::Object(o)
+    })
+    .unwrap_or_default()
 }
 
 /// A `.cadrs-product` file read back.

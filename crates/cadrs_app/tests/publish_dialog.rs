@@ -29,4 +29,6 @@ fn the_publish_dialog_opens_with_a_part_the_cpq_cant_price() {
         names.iter().any(|n| n.starts_with("product-price-0")),
         "{names:?}"
     );
+    // No plane named cpq-floor-plane: the dialog says so.
+    assert!(names.iter().any(|n| n == "product-no-floor"), "{names:?}");
 }
