@@ -451,6 +451,8 @@ fn price_codes_are_listed_and_set_adding_the_property() {
     let parts = product_package::priced_parts(&doc, fl::ASSEMBLY);
     assert!(!parts.is_empty());
     assert!(parts.iter().all(|p| p.code.is_empty()), "{parts:?}");
+    // No code or part number yet: each is flagged (the studio has no combinations).
+    assert!(parts.iter().all(|p| p.gaps == [String::new()]), "{parts:?}");
     let mut owners: Vec<PropertyOwner> = parts.iter().map(|p| p.owner).collect();
     owners.dedup();
     assert_eq!(owners.len(), parts.len());
@@ -465,6 +467,7 @@ fn price_codes_are_listed_and_set_adding_the_property() {
         .unwrap();
     let key = product_package::price_code_key(&doc).unwrap();
     let again = product_package::priced_parts(&doc, fl::ASSEMBLY);
+    assert!(again.iter().all(|p| p.gaps.is_empty()), "{again:?}");
     for (k, p) in again.iter().enumerate() {
         assert_eq!(p.code, format!("P-{k}"));
         assert_eq!(pr::typed(&doc, p.owner, key, None), format!("P-{k}"));
@@ -704,6 +707,10 @@ fn a_finish_list_and_an_allowed_values_dimension_give_every_pairing() {
     let gaps = product_package::unpriced(doc.element(el).unwrap(), &built);
     assert_eq!(gaps.len(), 6, "{gaps:?}");
     assert!(gaps[0].starts_with("Finish Plastic, Width "), "{gaps:?}");
+    // The publish dialog shows the same before publishing.
+    let parts = product_package::priced_parts(&doc, el);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].gaps.len(), 6, "{:?}", parts[0].gaps);
 }
 
 /// An assembly mate suppressed by a configuration column: each combination is built with the
@@ -901,6 +908,10 @@ fn bom_json_lists_each_shown_part_with_its_price_code() {
         vec![("PLT".to_string(), 1), ("SCR".to_string(), 1)]
     );
     assert!(product_package::unpriced(doc.element(fl::ASSEMBLY).unwrap(), &built).is_empty());
+    // The dialog lists the screw too, though the configuration shown suppresses it.
+    let parts = product_package::priced_parts(&doc, fl::ASSEMBLY);
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    assert!(parts.iter().all(|p| p.gaps.is_empty()));
 }
 
 /// A price code typed in the publish dialog for a configured instance's part goes on the part
