@@ -651,7 +651,10 @@ pub fn explode(
         .collect()
 }
 
-/// [`prebuild`] on the rebuild worker, for every combination of `studio` of `doc`.
+/// [`prebuild`] on a thread of its own with a rebuild session of its own, for every combination
+/// of `studio` of `doc`. Not on the rebuild worker: activating an assembly's combination
+/// re-solves its mates through [`crate::rebuild::build`], which queues on the worker and waits,
+/// so a job on the worker waited on itself and never finished.
 pub fn prebuild_job(
     doc: &Document,
     studio: ElementId,
@@ -661,8 +664,8 @@ pub fn prebuild_job(
         .ok_or_else(|| "The Part Studio is not in the document".to_string())?;
     let combos = combinations(&el.configuration)?;
     let doc = doc.clone();
-    Ok(crate::rebuild::run_on_worker(move |r| {
-        prebuild(r, &doc, studio, &combos)
+    Ok(crate::rebuild::run_in_background(move || {
+        prebuild(&mut crate::rebuild::Rebuilder::new(), &doc, studio, &combos)
     }))
 }
 
