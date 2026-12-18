@@ -999,6 +999,8 @@ pub struct PricedPart {
     pub name: String,
     /// Its [`PRICE_CODE`] as typed (a combined value's `{…}` kept), empty when not set.
     pub code: String,
+    /// Its part number, which the CPQ prices it by when it has no code (empty: none).
+    pub part_number: String,
     /// The combinations ("Size Large") where it has neither a price code nor a part number,
     /// so the CPQ couldn't price it ("" for a studio without combinations).
     pub gaps: Vec<String>,
@@ -1050,6 +1052,9 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
                         code: key
                             .map(|k| pr::typed(doc, owner, k, None))
                             .unwrap_or_default(),
+                        part_number: pr::text(&d, read, PropertyKey::PartNumber, Some(&build))
+                            .trim()
+                            .to_string(),
                         gaps: Vec::new(),
                     });
                     out.len() - 1
@@ -1103,7 +1108,11 @@ fn shown_parts(
         // By its own tab, not the configuration's copy: a code set on the copy would hold in
         // that one configuration only.
         let tab = crate::configuration::tab_of(doc, o.element);
-        let Some(source) = doc.element(o.element) else {
+        // (A standard content part's studio is the document's standard content.)
+        let Some(source) = doc
+            .element(o.element)
+            .or_else(|| doc.standard_part(o.element).map(|p| &p.element))
+        else {
             continue;
         };
         let build = match builds.iter().find(|(e, _)| *e == o.element) {
