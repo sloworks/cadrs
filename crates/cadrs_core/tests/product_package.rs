@@ -983,3 +983,41 @@ fn bom_json_lists_each_shown_part_with_its_price_code() {
         vec![("PLT".to_string(), 1), ("SCR".to_string(), 1)]
     );
 }
+
+/// A price code typed in the publish dialog for a configured instance's part goes on the part
+/// itself, so every configuration of it carries the code (Markku's plate had it in one only).
+#[cfg(feature = "brep")]
+#[test]
+fn a_price_code_reaches_every_configuration_of_a_configured_part() {
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole as wh;
+    let mut doc = Document::new("Configured plate");
+    let plate = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    let asm = wh::configured_in(&mut DocHistory(&mut doc, &mut h), plate).unwrap();
+    let parts = product_package::priced_parts(&doc, asm);
+    // The Thin and the Thick plate are one part of one tab.
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    assert!(
+        matches!(parts[0].owner, cadrs_core::properties::PropertyOwner::Part { element, .. } if element == plate)
+    );
+    h.execute(
+        &mut doc,
+        &product_package::SetPriceCodes {
+            codes: vec![(parts[0].owner, "PLT".into())],
+        },
+    )
+    .unwrap();
+    let combos = product_package::combinations(&doc.element(asm).unwrap().configuration).unwrap();
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, asm, &combos).unwrap();
+    let c = &built[0].combination;
+    assert_eq!(c.parts.len(), 2, "{:?}", c.parts);
+    for p in c.parts.values() {
+        assert_eq!(
+            p.properties.get("Price code for CPQ").map(String::as_str),
+            Some("PLT"),
+            "{p:?}"
+        );
+    }
+}

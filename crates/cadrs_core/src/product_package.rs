@@ -998,14 +998,17 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
         .iter()
         .filter(|o| !o.own && !o.hidden)
     {
-        let Some(source) = doc.element(o.element) else {
+        // A configured instance's part by its own tab, not the configuration's copy: a code
+        // set on the copy would hold in that one configuration only.
+        let tab = crate::configuration::tab_of(doc, o.element);
+        let Some(source) = doc.element(tab) else {
             continue;
         };
-        let build = match builds.iter().find(|(e, _)| *e == o.element) {
+        let build = match builds.iter().find(|(e, _)| *e == tab) {
             Some((_, b)) => b.clone(),
             None => {
                 let b = crate::rebuild::build(&source.active_part_features());
-                builds.push((o.element, b.clone()));
+                builds.push((tab, b.clone()));
                 b
             }
         };
@@ -1015,7 +1018,7 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
         {
             push(
                 PropertyOwner::Part {
-                    element: o.element,
+                    element: tab,
                     part: o.part,
                 },
                 &build,
