@@ -6033,7 +6033,7 @@ io-product-title = Publish product package
 io-product-format = cadrs product package (*.cadrs-product)
 # { $studio } is the Part Studio's name; { $inputs } how many configuration inputs it has.
 io-product-contents = { $studio } with its { $inputs } configuration inputs, their defaults and limits, a model and parts list for every combination, and the whole document.
-io-product-none = No Part Studio in this document has a configuration to publish
+io-product-none = Open the Part Studio or Assembly to publish
 io-product-prebuilding = Pre-building every combination for the product package…
 # { $error } is why (an English technical message, e.g. too many combinations).
 io-product-not-prebuilt = Publishing without pre-built combinations: { $error }

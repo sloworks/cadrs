@@ -292,14 +292,14 @@ pub fn studios(doc: &Document) -> Vec<&Element> {
         .collect()
 }
 
-/// The manifest for `studio` of `doc` (why not: no such studio, or one without a configuration).
+/// The manifest for `studio` of `doc`, a Part Studio or Assembly; one without a configuration
+/// has no inputs and one combination (why not: no such studio).
 pub fn manifest(doc: &Document, studio: ElementId) -> Result<Manifest, String> {
     let element = doc
         .element(studio)
+        .filter(|e| e.is_studio())
         .ok_or_else(|| "The Part Studio is not in the document".to_string())?;
-    let configuration = element
-        .configuration()
-        .ok_or_else(|| format!("{} has no configuration to publish", element.name))?;
+    let configuration = &element.configuration;
     Ok(Manifest {
         format: FORMAT.into(),
         version: VERSION,
@@ -445,8 +445,8 @@ pub fn prebuild(
                     id: Some(id.clone()),
                 });
                 let look = crate::appearance::part_appearance(p, props);
-                let row = bom_row(p, props, id.clone(), look);
-                parts.insert(id, part_info(&doc, el.id, p, &build, &row));
+                let mut row = bom_row(p, props, id.clone(), look);
+                parts.insert(id, part_info(&doc, el.id, p, &build, &mut row));
                 bom.push(row);
             }
         }
@@ -492,8 +492,8 @@ pub fn prebuild(
                 color: Some(look),
                 id: Some(id.clone()),
             });
-            let row = bom_row(p, props, id.clone(), look);
-            parts.insert(id, part_info(&doc, o.element, p, build, &row));
+            let mut row = bom_row(p, props, id.clone(), look);
+            parts.insert(id, part_info(&doc, o.element, p, build, &mut row));
             bom.push(row);
         }
         if items.is_empty() {
@@ -534,7 +534,7 @@ fn part_info(
     element: ElementId,
     p: &crate::Part,
     build: &crate::rebuild::Build,
-    row: &BomRow,
+    row: &mut BomRow,
 ) -> PartInfo {
     use crate::properties::{self as pr, PropertyKey, PropertyOwner};
     let owner = PropertyOwner::Part {
@@ -549,9 +549,16 @@ fn part_info(
         .filter(|k| k.is_text() && *k != PropertyKey::Name)
         .filter_map(|k| Some((k.label(&doc.properties), text(k)?)))
         .collect();
+    // A standard content part's Part number and Description are on it, not in its studio's props.
+    let part_number = text(PropertyKey::PartNumber);
+    row.part_number = row.part_number.take().or_else(|| part_number.clone());
+    row.description = row
+        .description
+        .take()
+        .or_else(|| text(PropertyKey::Description));
     PartInfo {
         name: row.name.clone(),
-        part_number: text(PropertyKey::PartNumber),
+        part_number,
         material: row.material.clone(),
         appearance: row.appearance.clone(),
         mass: row.mass,

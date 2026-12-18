@@ -28,7 +28,17 @@ on a real product yet.
   which go in at export), or cache them between publishes.
 
 ### ☐ Pick the tab to publish
-The dialog publishes the active tab if configured, else the first configured one.
+The dialog publishes the active Part Studio or Assembly (one without a configuration as one
+combination), else the first configured one.
+
+- **Open:** a picker in the dialog for another tab.
+
+### ☐ A configured assembly's package is not written (Markku, 2026-12-18)
+Markku's assembly with a configuration writes no package; a Part Studio's does.
+
+- **Known:** `product_package` tests prebuild a configured Assembly (flange + screw, a checkbox)
+  directly and on the rebuild worker (`prebuild_job`), and both finish.
+- **Open:** the cause; needs Markku's document and the message the app shows.
 
 ### ☐ Two pre-build outputs
 Publish product package writes each combination's BOM inline in `product.json`;

@@ -8,7 +8,14 @@ fn package_lists_inputs_and_carries_the_model() {
     let store = Store::new(temp.path().join("store"));
     let mut doc = Document::new("Tables");
     let studio = doc.elements[0].id;
-    assert!(product_package::manifest(&doc, studio).is_err());
+    // Unconfigured: no inputs, one combination.
+    assert!(
+        product_package::manifest(&doc, studio)
+            .unwrap()
+            .inputs
+            .is_empty()
+    );
+    assert!(product_package::manifest(&doc, cadrs_core::ElementId::from_u128(7)).is_err());
     let top = ConfigInput::list("Top", &["Oak", "Birch"]);
     let rows = top.row_names();
     let config = doc.elements[0].configuration_mut().unwrap();
@@ -679,4 +686,83 @@ fn a_finish_list_and_an_allowed_values_dimension_give_every_pairing() {
         .map(|b| format!("{:.6}", b.combination.bom[0].mass.unwrap()))
         .collect();
     assert_eq!(masses.len(), 3, "{masses:?}");
+}
+
+/// An Assembly with no configuration publishes as one combination, its standard content screw
+/// in the GLB and the BOM with the library's part number.
+#[test]
+fn an_unconfigured_assembly_publishes_its_standard_content() {
+    use cadrs_core::assembly::standard::{
+        Stacking, StandardPart, StandardSpec, plan_insert, site_of_edge,
+    };
+    use cadrs_core::assembly::{self, structure::occurrences};
+    use cadrs_core::samples::flange as fl;
+    use std::collections::HashMap;
+
+    let mut doc = fl::document().unwrap();
+    let mut h = cadrs_core::History::default();
+    let model = doc
+        .element(fl::ASSEMBLY)
+        .unwrap()
+        .assembly_model()
+        .unwrap()
+        .clone();
+    let mut builds = HashMap::new();
+    for o in occurrences(&doc, &model) {
+        builds.entry(o.element).or_insert_with(|| {
+            cadrs_core::rebuild::build(doc.element(o.element).unwrap().features())
+        });
+    }
+    let solids = assembly::occurrence_solids(&doc, &model, |e| builds.get(&e).cloned());
+    let flange = solids[&fl::FLANGE].clone();
+    let site = flange
+        .edges
+        .iter()
+        .filter(|e| e.circle.is_some())
+        .find_map(|e| site_of_edge(&flange, fl::FLANGE, &e.name))
+        .unwrap();
+    let mut spec =
+        StandardSpec::new("ANSI inch", "Bolts & screws", "Hex bolts", "Hex cap screw").unwrap();
+    spec.size = "1/4-28".into();
+    spec.normalize();
+    let part = StandardPart::new(&spec).unwrap();
+    let number = part.part_number.clone();
+    let cmd = plan_insert(
+        &doc,
+        fl::ASSEMBLY,
+        part,
+        &[site],
+        false,
+        Stacking::Plain,
+        &solids,
+    )
+    .unwrap();
+    h.execute(&mut doc, &cmd).unwrap();
+    let screw = cmd.inserts[0].instance.to_string();
+
+    let el = doc.element(fl::ASSEMBLY).unwrap();
+    assert!(el.configuration().is_none());
+    assert!(
+        product_package::manifest(&doc, fl::ASSEMBLY)
+            .unwrap()
+            .inputs
+            .is_empty()
+    );
+    let combos = product_package::combinations(&el.configuration).unwrap();
+    assert_eq!(combos.len(), 1);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
+    let c = &built[0].combination;
+    assert!(
+        node_ids(&built[0].glb).contains(&screw),
+        "{:?}",
+        node_ids(&built[0].glb)
+    );
+    let row = c.bom.iter().find(|r| r.parts == [screw.clone()]).unwrap();
+    assert_eq!(row.part_number.as_deref(), Some(number.as_str()));
+    assert!(row.description.is_some());
+    assert_eq!(
+        c.parts[&screw].part_number.as_deref(),
+        Some(number.as_str())
+    );
 }

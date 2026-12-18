@@ -31,17 +31,19 @@ pub fn open_export(world: &mut World) {
     open(world, None);
 }
 
-/// The document menu's Publish product package…: the active tab if it has a configuration,
-/// else the document's first configured Part Studio.
+/// The document menu's Publish product package…: the active Part Studio or Assembly, configured
+/// or not, else the document's first configured one.
 pub fn open_product_export(world: &mut World) {
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let studios = cadrs_core::product_package::studios(&doc.doc);
-    let studio = studios
-        .iter()
-        .find(|e| Some(e.id) == doc.active)
-        .or(studios.first())
+    let studio = doc
+        .active
+        .and_then(|id| doc.doc.element(id))
+        .filter(|e| e.is_studio())
+        .or(cadrs_core::product_package::studios(&doc.doc)
+            .first()
+            .copied())
         .map(|e| e.id);
     match studio {
         Some(id) => open(world, Some(id)),
