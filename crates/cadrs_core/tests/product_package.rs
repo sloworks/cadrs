@@ -680,3 +680,66 @@ fn a_finish_list_and_an_allowed_values_dimension_give_every_pairing() {
         .collect();
     assert_eq!(masses.len(), 3, "{masses:?}");
 }
+
+/// An assembly mate suppressed by a configuration column: each combination is built with the
+/// mate as its row says.
+#[test]
+fn a_mate_suppressed_by_configuration_reaches_each_combination() {
+    use cadrs_core::configuration::{ConfigureParameter, EditConfiguration, ParamTarget};
+    use cadrs_core::samples::flange as fl;
+    let mut doc = fl::document().unwrap();
+    let mut h = cadrs_core::History::default();
+    let mut config = doc.element(fl::ASSEMBLY).unwrap().configuration.clone();
+    config.inputs.push(ConfigInput::checkbox("Loose", false));
+    let loose = config.inputs[0].id;
+    h.execute(
+        &mut doc,
+        &EditConfiguration {
+            element: fl::ASSEMBLY,
+            configuration: config,
+            label: "Edit configuration".into(),
+        },
+    )
+    .unwrap();
+    let target = ParamTarget::MateSuppressed {
+        mate: fl::FASTENED_1,
+    };
+    h.execute(
+        &mut doc,
+        &ConfigureParameter {
+            element: fl::ASSEMBLY,
+            input: loose,
+            target: target.clone(),
+            name: None,
+        },
+    )
+    .unwrap();
+    let mut config = doc.element(fl::ASSEMBLY).unwrap().configuration.clone();
+    let p = &mut config.input_mut(loose).unwrap().params[0];
+    assert_eq!(p.target, target);
+    p.values = vec![
+        cadrs_core::configuration::CellValue::Bool(false),
+        cadrs_core::configuration::CellValue::Bool(true),
+    ];
+    h.execute(
+        &mut doc,
+        &EditConfiguration {
+            element: fl::ASSEMBLY,
+            configuration: config,
+            label: "Edit configuration".into(),
+        },
+    )
+    .unwrap();
+    let el = doc.element(fl::ASSEMBLY).unwrap();
+    let combos = product_package::combinations(&el.configuration).unwrap();
+    assert_eq!(combos.len(), 2);
+    for (values, want) in combos.iter().zip([false, true]) {
+        let mut d = doc.clone();
+        cadrs_core::configuration::activate(&mut d, fl::ASSEMBLY, values).unwrap();
+        let asm = &d.element(fl::ASSEMBLY).unwrap().assembly;
+        assert_eq!(asm.mate(fl::FASTENED_1).unwrap().suppressed, want);
+    }
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
+    assert_eq!(built.len(), 2);
+}
