@@ -966,3 +966,111 @@ fn standard_content_is_listed_with_its_part_number() {
     assert_eq!(screw.part_number, "HCS-1/4-28-0.75-SS");
     assert!(screw.gaps.is_empty(), "{screw:?}");
 }
+
+/// Frames and sheet metal publish like other parts: a frame member's suppression and a sheet
+/// metal model's thickness as columns give each combination its own members and masses.
+#[cfg(feature = "brep")]
+#[test]
+fn frames_and_sheet_metal_configure_and_publish() {
+    use cadrs_core::configuration::{
+        self as cfg, CellValue, ConfigureParameter, EditConfiguration, ParamTarget,
+    };
+    fn with_list(
+        doc: &mut Document,
+        el: cadrs_core::ElementId,
+        target: ParamTarget,
+        cells: Vec<CellValue>,
+    ) {
+        let mut h = cadrs_core::History::default();
+        let mut c = doc.element(el).unwrap().configuration.clone();
+        c.inputs.push(ConfigInput::list("Variant", &["A", "B"]));
+        let input = c.inputs.last().unwrap().id;
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+        .unwrap();
+        h.execute(
+            doc,
+            &ConfigureParameter {
+                element: el,
+                input,
+                target,
+                name: None,
+            },
+        )
+        .unwrap();
+        let mut c = doc.element(el).unwrap().configuration.clone();
+        c.input_mut(input).unwrap().params[0].values = cells;
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+        .unwrap();
+    }
+    let publish = |doc: &Document, el| {
+        let combos =
+            product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+        let mut r = cadrs_core::rebuild::Rebuilder::new();
+        product_package::prebuild(&mut r, doc, el, &combos).unwrap()
+    };
+
+    // Frames: the last frame feature suppressed in B.
+    use cadrs_core::samples::frames;
+    let mut doc = frames::document().unwrap();
+    let el = doc.elements[0].id;
+    with_list(
+        &mut doc,
+        el,
+        ParamTarget::Suppressed {
+            feature: frames::FRAMES[3],
+        },
+        vec![CellValue::Bool(false), CellValue::Bool(true)],
+    );
+    let built = publish(&doc, el);
+    let (a, b) = (
+        built[0].combination.bom.len(),
+        built[1].combination.bom.len(),
+    );
+    assert!(a > b && b > 0, "{a} {b}");
+
+    // Sheet metal: the model's thickness 2 mm in A, 4 mm in B.
+    use cadrs_core::samples::sheetmetal_exercises as sm;
+    let mut doc = sm::document_e3().unwrap();
+    let el = doc.elements[0].id;
+    let target = doc
+        .element(el)
+        .unwrap()
+        .features()
+        .iter()
+        .flat_map(|f| cfg::configurable(f))
+        .find(|t| matches!(t, ParamTarget::Field { label, .. } if label == "Thickness"))
+        .unwrap();
+    with_list(
+        &mut doc,
+        el,
+        target,
+        vec![
+            CellValue::Expr("2 mm".into()),
+            CellValue::Expr("4 mm".into()),
+        ],
+    );
+    let built = publish(&doc, el);
+    let vol = |k: usize| {
+        built[k]
+            .combination
+            .bom
+            .iter()
+            .filter_map(|r| r.volume)
+            .sum::<f64>()
+    };
+    assert!(vol(1) > 1.5 * vol(0), "{} {}", vol(0), vol(1));
+}
