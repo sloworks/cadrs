@@ -223,25 +223,26 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                         &[("combinations", &gaps.join("; "))],
                                     )
                                 };
-                                g.spawn((
-                                    t.text(text, t.font_sm, FontWeight::NORMAL, t.danger),
-                                    PriceGap(k),
-                                    TextLayout::new(
-                                        bevy::text::Justify::Left,
-                                        bevy::text::LineBreak::WordBoundary,
-                                    ),
-                                    Node {
-                                        width: Val::Percent(100.0),
-                                        min_width: Val::Px(0.0),
-                                        margin: UiRect::left(Val::Px(168.0)),
-                                        display: if code.trim().is_empty() {
-                                            Display::Flex
-                                        } else {
-                                            Display::None
+                                // (`text` brings a TextLayout: insert, so this one replaces it.)
+                                g.spawn(t.text(text, t.font_sm, FontWeight::NORMAL, t.danger))
+                                    .insert((
+                                        PriceGap(k),
+                                        TextLayout::new(
+                                            bevy::text::Justify::Left,
+                                            bevy::text::LineBreak::WordBoundary,
+                                        ),
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            min_width: Val::Px(0.0),
+                                            margin: UiRect::left(Val::Px(168.0)),
+                                            display: if code.trim().is_empty() {
+                                                Display::Flex
+                                            } else {
+                                                Display::None
+                                            },
+                                            ..default()
                                         },
-                                        ..default()
-                                    },
-                                ));
+                                    ));
                             }
                         }
                     }
