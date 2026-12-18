@@ -13,7 +13,8 @@ the reader's side.
 | `product.json` | The manifest below. |
 | `model.cadrs` | The whole document as a native `.cadrs` package (Export document… writes the same). |
 | `preview.png` | The document's thumbnail, when it has one. |
-| `combinations/<key>.glb` | Each pre-built combination's model: a node per solid part (the studio's own and its instances') in its colour, metres, +Y up. Each node's `extras.partId` is the part's id, the same in every combination. |
+| `combinations/<key>/model.glb` | Each pre-built combination's model: a node per solid part (the studio's own and its instances') in its colour, metres, +Y up. Each node's `extras.partId` is the part's id, the same in every combination. |
+| `combinations/<key>/bom.json` | The same combination's BOM in the shape of MCP `get_bom`, which the CPQ prices by: `properties`, `parts` (by `extras.partId`, with each part's text properties such as Price code for CPQ) and `rows` (`quantity`, `parts`, `cells` by column label). |
 
 ## `product.json`, version 1
 
@@ -44,7 +45,7 @@ the reader's side.
   "combinations": [
     { "key": "c001",
       "values": { "a1…": "r1…", "a2…": 1200.0, "a3…": 4.0, "a4…": false },
-      "model": "combinations/c001.glb",
+      "model": "combinations/c001/model.glb",
       "bom": [ { "name": "Top", "parts": ["5d…-0"], "part_number": "T-100", "description": null,
                  "material": "Oak", "appearance": "#9B6B3D", "volume": 14400000.0, "mass": 9.5 } ],
       "parts": { "5d…-0": { "name": "Top", "partNumber": "T-100", "material": "Oak",

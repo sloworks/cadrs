@@ -6,7 +6,7 @@
 //!   defaults, units and [`Limits`], and its [`rules`](Manifest::rules).
 //! - `model.cadrs`: the whole document as [`crate::native::pack`] writes it.
 //! - `preview.png`: the document's thumbnail, when it has one.
-//! - `combinations/<key>.glb`: each pre-built combination's model ([`prebuild`]), listed with its
+//! - `combinations/<key>/model.glb` and `combinations/<key>/bom.json`: each pre-built combination's model and BOM ([`prebuild`]), listed with its
 //!   bill of materials and exploded view in [`Manifest::combinations`]. Each GLB node carries its
 //!   part's id as `extras.partId`, the same in every combination.
 //!
@@ -65,7 +65,8 @@ pub struct Manifest {
 /// One combination built ahead of time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Combination {
-    /// "c001", "c002", …: its model is `combinations/<key>.glb`.
+    /// "c001", "c002", …: its model is `combinations/<key>/model.glb`, its BOM for the CPQ
+    /// `combinations/<key>/bom.json` ([`bom_file`]).
     pub key: String,
     /// Every input's value by input id: an option's id, `true`/`false`, or a number.
     pub values: BTreeMap<String, serde_json::Value>,
@@ -510,7 +511,7 @@ pub fn prebuild(
         out.push(Prebuilt {
             combination: Combination {
                 values: json_values(el, values),
-                model: format!("combinations/{key}.glb"),
+                model: format!("combinations/{key}/model.glb"),
                 explode: explode(el, &occurrences),
                 key,
                 bom,
@@ -782,11 +783,14 @@ pub fn pack(
         .map(|(n, b)| (n.to_string(), b))
         .collect();
     entries.extend(preview.map(|p| ("preview.png".to_string(), p)));
-    entries.extend(
-        prebuilt
-            .iter()
-            .map(|p| (p.combination.model.clone(), p.glb.clone())),
-    );
+    for p in prebuilt {
+        let c = &p.combination;
+        entries.push((c.model.clone(), p.glb.clone()));
+        entries.push((
+            format!("combinations/{}/bom.json", c.key),
+            serde_json::to_vec_pretty(&bom_file(doc, studio, c)).map_err(|e| e.to_string())?,
+        ));
+    }
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in entries {
         // `model.cadrs` is a ZIP already: deflating it again gains nothing.
@@ -803,6 +807,61 @@ pub fn pack(
         zip.write_all(&bytes).map_err(|e| e.to_string())?;
     }
     Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// A combination's `bom.json` in the shape of the MCP `get_bom` that the CPQ prices by:
+/// `properties` (the product's Part number and Description), `parts` (each part's part number
+/// and text properties, by `extras.partId`, with "Price code for CPQ") and `rows`, one per BOM
+/// row, with its `quantity`, `parts` and `cells` by column label.
+pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_json::Value {
+    use crate::properties::{self as pr, PropertyKey, PropertyOwner};
+    use serde_json::json;
+    let owner = PropertyOwner::Assembly { element: studio };
+    let parts: serde_json::Map<String, serde_json::Value> = c
+        .parts
+        .iter()
+        .map(|(id, p)| {
+            let mut props = p.properties.clone();
+            props.entry("Name".into()).or_insert_with(|| p.name.clone());
+            if let Some(m) = &p.material {
+                props.entry("Material".into()).or_insert_with(|| m.clone());
+            }
+            (
+                id.clone(),
+                json!({ "partNumber": p.part_number, "properties": props }),
+            )
+        })
+        .collect();
+    let rows: Vec<serde_json::Value> = c
+        .bom
+        .iter()
+        .map(|r| {
+            let mut cells = serde_json::Map::new();
+            cells.insert("Name".into(), r.name.clone().into());
+            for (label, v) in [
+                ("Part number", &r.part_number),
+                ("Description", &r.description),
+                ("Material", &r.material),
+                ("Appearance", &r.appearance),
+            ] {
+                if let Some(v) = v {
+                    cells.insert(label.into(), v.clone().into());
+                }
+            }
+            if let Some(m) = r.mass {
+                cells.insert("Mass".into(), json!({ "value": m, "unit": "kg" }));
+            }
+            json!({ "quantity": r.parts.len().max(1), "parts": r.parts, "cells": cells })
+        })
+        .collect();
+    json!({
+        "properties": {
+            "Part number": pr::text(doc, owner, PropertyKey::PartNumber, None),
+            "Description": pr::text(doc, owner, PropertyKey::Description, None),
+        },
+        "parts": parts,
+        "rows": rows,
+    })
 }
 
 /// A `.cadrs-product` file read back.

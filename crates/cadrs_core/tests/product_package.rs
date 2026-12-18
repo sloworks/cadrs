@@ -165,8 +165,28 @@ fn every_combination_is_prebuilt_with_its_model_and_bom() {
     assert_eq!(package.models.len(), 4);
     assert_eq!(
         package.manifest.combinations[3].model,
-        "combinations/c004.glb"
+        "combinations/c004/model.glb"
     );
+    // The CPQ finds each model at combinations/<key>/model.glb and prices by its bom.json.
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for c in &package.manifest.combinations {
+        assert!(
+            zip.by_name(&format!("combinations/{}/model.glb", c.key))
+                .is_ok()
+        );
+        let bom: serde_json::Value = {
+            let mut f = zip
+                .by_name(&format!("combinations/{}/bom.json", c.key))
+                .unwrap();
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+            serde_json::from_str(&s).unwrap()
+        };
+        let row = &bom["rows"][0];
+        assert_eq!(row["quantity"], 1);
+        let id = row["parts"][0].as_str().unwrap();
+        assert!(bom["parts"][id]["properties"]["Name"].is_string(), "{bom}");
+    }
 }
 
 /// The `extras.partId` of each node of a GLB.
@@ -430,4 +450,233 @@ fn price_codes_are_listed_and_set_adding_the_property() {
     }
     h.undo(&mut doc).unwrap();
     assert!(product_package::price_code_key(&doc).is_none());
+}
+
+/// A dimension List and a separate Material List are pre-built in every pairing: 2 × 2.
+#[cfg(feature = "brep")]
+#[test]
+fn dimension_and_material_lists_are_combined() {
+    use cadrs_core::configuration::{
+        self as cfg, CellValue, ConfigureParameter, EditConfiguration, ParamTarget,
+    };
+    use cadrs_core::properties::PropertyKey;
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole::{self as wh, PLATE_PART};
+
+    let mut doc = Document::new("Plates");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let units = doc.units;
+    let target = {
+        let e = doc.element(el).unwrap();
+        e.features()
+            .iter()
+            .flat_map(|f| cfg::configurable(f))
+            .find(|t| matches!(t, ParamTarget::Field { .. }) && cfg::exposable(e, t, &units))
+            .unwrap()
+    };
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Size", &["Small", "Large"]));
+    config
+        .inputs
+        .push(ConfigInput::list("Finish", &["Plastic", "Metal"]));
+    let (size, finish) = (config.inputs[0].id, config.inputs[1].id);
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit configuration".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    for (input, target) in [
+        (size, target.clone()),
+        (
+            finish,
+            ParamTarget::Property {
+                part: PLATE_PART,
+                key: PropertyKey::Material,
+            },
+        ),
+    ] {
+        h.execute(
+            &mut doc,
+            &ConfigureParameter {
+                element: el,
+                input,
+                target,
+                name: None,
+            },
+        )
+        .unwrap();
+    }
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    let now = match &config.input(size).unwrap().params[0].values[0] {
+        CellValue::Expr(e) => units
+            .eval(
+                e,
+                target
+                    .quantity(doc.element(el).unwrap().features())
+                    .unwrap(),
+            )
+            .unwrap(),
+        _ => unreachable!(),
+    };
+    config.input_mut(size).unwrap().params[0].values[1] =
+        CellValue::Expr(format!("{} mm", now * 1.5));
+    config.input_mut(finish).unwrap().params[0].values = vec![
+        CellValue::Expr("ABS".into()),
+        CellValue::Expr("Aluminum - 1060".into()),
+    ];
+    edit(&mut doc, &mut h, config);
+
+    let combos = product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+    assert_eq!(combos.len(), 4);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, el, &combos).unwrap();
+    assert_eq!(built.len(), 4);
+    let mut seen: Vec<(String, String, Option<String>)> = built
+        .iter()
+        .map(|b| {
+            let c = &b.combination;
+            (
+                c.values[&size.to_string()].to_string(),
+                c.values[&finish.to_string()].to_string(),
+                c.bom[0].material.clone(),
+            )
+        })
+        .collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+}
+
+/// Markku's case: a List of two rows (each a material and an appearance) and a dimension
+/// exposed as a Value input with three allowed values: 2 × 3 = 6 models, each different.
+#[cfg(feature = "brep")]
+#[test]
+fn a_finish_list_and_an_allowed_values_dimension_give_every_pairing() {
+    use cadrs_core::configuration::{
+        self as cfg, CellValue, ConfigureParameter, ConnectValue, EditConfiguration, ParamTarget,
+        ValueLimits,
+    };
+    use cadrs_core::properties::PropertyKey;
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole::{self as wh, PLATE_PART};
+
+    let mut doc = Document::new("Plates");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let units = doc.units;
+    let (target, now) = {
+        let e = doc.element(el).unwrap();
+        let t = e
+            .features()
+            .iter()
+            .flat_map(|f| cfg::configurable(f))
+            .find(|t| matches!(t, ParamTarget::Field { .. }) && cfg::exposable(e, t, &units))
+            .unwrap();
+        let q = t.quantity(e.features()).unwrap();
+        let Some(CellValue::Expr(x)) = cfg::current_in(&t, &doc, e) else {
+            unreachable!()
+        };
+        (t, units.eval(&x, q).unwrap())
+    };
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Finish", &["Plastic", "Metal"]));
+    let mut width = ConfigInput::value("Width", ValueKind::Length, now);
+    if let cadrs_core::configuration::InputKind::Value { limits, .. } = &mut width.kind {
+        *limits = ValueLimits {
+            allowed: vec![now, now * 1.5, now * 2.0],
+            ..ValueLimits::default()
+        };
+    }
+    config.inputs.push(width);
+    let (finish, width) = (config.inputs[0].id, config.inputs[1].id);
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit configuration".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    h.execute(
+        &mut doc,
+        &ConnectValue {
+            element: el,
+            input: width,
+            target,
+        },
+    )
+    .unwrap();
+    for key in [PropertyKey::Material, PropertyKey::Appearance] {
+        h.execute(
+            &mut doc,
+            &ConfigureParameter {
+                element: el,
+                input: finish,
+                target: ParamTarget::Property {
+                    part: PLATE_PART,
+                    key,
+                },
+                name: None,
+            },
+        )
+        .unwrap();
+    }
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    let i = config.input_mut(finish).unwrap();
+    i.params[0].values = vec![
+        CellValue::Expr("ABS".into()),
+        CellValue::Expr("Aluminum - 1060".into()),
+    ];
+    i.params[1].values = vec![
+        CellValue::Expr("#D63031".into()),
+        CellValue::Expr("#0984E3".into()),
+    ];
+    edit(&mut doc, &mut h, config);
+
+    let combos = product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+    assert_eq!(combos.len(), 6);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, el, &combos).unwrap();
+    let mut seen: Vec<String> = built
+        .iter()
+        .map(|b| {
+            let c = &b.combination;
+            let row = &c.bom[0];
+            format!(
+                "{} {:?} {:?} {:.6}",
+                c.values[&width.to_string()],
+                row.material,
+                row.appearance,
+                row.mass.unwrap()
+            )
+        })
+        .collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    // Each width gives its own mass: the dimension reaches the model.
+    let masses: std::collections::BTreeSet<String> = built
+        .iter()
+        .filter(|b| b.combination.bom[0].material.as_deref() == Some("ABS"))
+        .map(|b| format!("{:.6}", b.combination.bom[0].mass.unwrap()))
+        .collect();
+    assert_eq!(masses.len(), 3, "{masses:?}");
 }
