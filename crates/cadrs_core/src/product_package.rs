@@ -1006,6 +1006,9 @@ pub struct PricedPart {
     pub name: String,
     /// Its [`PRICE_CODE`] as typed (a combined value's `{…}` kept), empty when not set.
     pub code: String,
+    /// The combinations ("Size Large") where it has neither a price code nor a part number,
+    /// so the CPQ couldn't price it ("" for a studio without combinations).
+    pub gaps: Vec<String>,
 }
 
 /// The [`PRICE_CODE`] property's definition in `doc`, by name (any case).
@@ -1017,39 +1020,86 @@ pub fn price_code_key(doc: &Document) -> Option<crate::properties::PropertyKey> 
         .map(|d| crate::properties::PropertyKey::Custom(d.id))
 }
 
-/// The solid parts `studio` of `doc` builds and places, as it shows them now, each once (an
-/// instance's by its source part), with their price codes.
+/// The solid parts `studio` of `doc` shows in any of its combinations, each once (an
+/// instance's by its source part on its own tab), with their price codes, and the combinations
+/// where the CPQ couldn't price them (no price code and no part number there).
 pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
-    use crate::properties::{self as pr, PropertyOwner};
+    use crate::properties::{self as pr, PropertyKey};
     let Some(el) = doc.element(studio) else {
         return Vec::new();
     };
     let key = price_code_key(doc);
-    let mut out: Vec<PricedPart> = Vec::new();
-    let mut push = |owner: PropertyOwner, build: &crate::rebuild::Build| {
-        if out.iter().any(|p| p.owner == owner) {
-            return;
-        }
-        out.push(PricedPart {
-            owner,
-            name: pr::name(doc, owner, Some(build)),
-            code: key
-                .map(|k| pr::typed(doc, owner, k, Some(build)))
-                .unwrap_or_default(),
-        });
+    // Each combination, or the studio as it is when it has none (or too many to walk).
+    let combos: Vec<Option<ConfigValues>> = match combinations(&el.configuration) {
+        Ok(c) if !el.configuration.is_empty() && !c.is_empty() => c.into_iter().map(Some).collect(),
+        _ => vec![None],
     };
+    let mut out: Vec<PricedPart> = Vec::new();
+    for values in &combos {
+        let mut d = doc.clone();
+        if let Some(v) = values {
+            if crate::configuration::activate(&mut d, studio, v).is_err() {
+                continue;
+            }
+            crate::configuration::refresh_copies(&mut d);
+        }
+        let label = match (values, d.element(studio)) {
+            (Some(v), Some(e)) => describe(e, v),
+            _ => String::new(),
+        };
+        for (owner, read, build) in shown_parts(&d, studio) {
+            let i = match out.iter().position(|p| p.owner == owner) {
+                Some(i) => i,
+                None => {
+                    out.push(PricedPart {
+                        owner,
+                        name: pr::name(&d, read, Some(&build)),
+                        code: key
+                            .map(|k| pr::typed(doc, owner, k, None))
+                            .unwrap_or_default(),
+                        gaps: Vec::new(),
+                    });
+                    out.len() - 1
+                }
+            };
+            let has = |k: PropertyKey| !pr::text(&d, read, k, Some(&build)).trim().is_empty();
+            if !key.is_some_and(has)
+                && !has(PropertyKey::PartNumber)
+                && !out[i].gaps.contains(&label)
+            {
+                out[i].gaps.push(label.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The solid parts `studio` of `doc` shows as it is: each as (the part on its own tab, the
+/// part as shown — a configured instance's on its configuration's copy, the build that has
+/// it).
+fn shown_parts(
+    doc: &Document,
+    studio: ElementId,
+) -> Vec<(
+    crate::properties::PropertyOwner,
+    crate::properties::PropertyOwner,
+    Arc<crate::rebuild::Build>,
+)> {
+    use crate::properties::PropertyOwner;
+    let Some(el) = doc.element(studio) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
     if el.has_own_parts() {
         let build = crate::rebuild::build(&el.active_features());
         for p in build.parts.iter().filter(|p| {
             p.kind == crate::PartKind::Solid && !crate::publish::out_of_bom(&build, p.id)
         }) {
-            push(
-                PropertyOwner::Part {
-                    element: studio,
-                    part: p.id,
-                },
-                &build,
-            );
+            let owner = PropertyOwner::Part {
+                element: studio,
+                part: p.id,
+            };
+            out.push((owner, owner, build.clone()));
         }
     }
     let mut builds: Vec<(ElementId, Arc<crate::rebuild::Build>)> = Vec::new();
@@ -1057,17 +1107,17 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
         .iter()
         .filter(|o| !o.own && !o.hidden)
     {
-        // A configured instance's part by its own tab, not the configuration's copy: a code
-        // set on the copy would hold in that one configuration only.
+        // By its own tab, not the configuration's copy: a code set on the copy would hold in
+        // that one configuration only.
         let tab = crate::configuration::tab_of(doc, o.element);
-        let Some(source) = doc.element(tab) else {
+        let Some(source) = doc.element(o.element) else {
             continue;
         };
-        let build = match builds.iter().find(|(e, _)| *e == tab) {
+        let build = match builds.iter().find(|(e, _)| *e == o.element) {
             Some((_, b)) => b.clone(),
             None => {
                 let b = crate::rebuild::build(&source.active_part_features());
-                builds.push((tab, b.clone()));
+                builds.push((o.element, b.clone()));
                 b
             }
         };
@@ -1075,13 +1125,15 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
             .part(o.part)
             .is_some_and(|p| p.kind == crate::PartKind::Solid)
         {
-            push(
-                PropertyOwner::Part {
-                    element: tab,
-                    part: o.part,
-                },
-                &build,
-            );
+            let owner = PropertyOwner::Part {
+                element: tab,
+                part: o.part,
+            };
+            let read = PropertyOwner::Part {
+                element: o.element,
+                part: o.part,
+            };
+            out.push((owner, read, build));
         }
     }
     out

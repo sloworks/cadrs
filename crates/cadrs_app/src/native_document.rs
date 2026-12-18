@@ -16,7 +16,7 @@ impl Plugin for NativeDocumentPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(activate)
             .add_observer(submit)
-            .add_systems(Update, (folder_picked, finish_products));
+            .add_systems(Update, (folder_picked, finish_products, show_price_gaps));
     }
 }
 /// The open export dialog; `product`: the Part Studio it publishes as a product package.
@@ -59,9 +59,9 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
     let priced = product
         .map(|id| cadrs_core::product_package::priced_parts(&doc.doc, id))
         .unwrap_or_default();
-    let rows: Vec<(String, String)> = priced
+    let rows: Vec<(String, String, Vec<String>)> = priced
         .iter()
-        .map(|p| (p.name.clone(), p.code.clone()))
+        .map(|p| (p.name.clone(), p.code.clone(), p.gaps.clone()))
         .collect();
     let (title, format, contents) = match product.and_then(|id| doc.doc.element(id)) {
         Some(studio) => (
@@ -180,7 +180,7 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                 ..default()
                             },
                         ));
-                        for (k, (name, code)) in rows.iter().enumerate() {
+                        for (k, (name, code, gaps)) in rows.iter().enumerate() {
                             g.spawn(Node {
                                 column_gap: Val::Px(8.0),
                                 align_items: AlignItems::Center,
@@ -213,6 +213,36 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                         .build(t),
                                 );
                             });
+                            // Where the CPQ couldn't price it: shown while its field is empty.
+                            if !gaps.is_empty() {
+                                let text = if gaps.iter().all(|g| g.is_empty()) {
+                                    tr("io-product-price-gap")
+                                } else {
+                                    tr_with(
+                                        "io-product-price-gap-in",
+                                        &[("combinations", &gaps.join("; "))],
+                                    )
+                                };
+                                g.spawn((
+                                    t.text(text, t.font_sm, FontWeight::NORMAL, t.danger),
+                                    PriceGap(k),
+                                    TextLayout::new(
+                                        bevy::text::Justify::Left,
+                                        bevy::text::LineBreak::WordBoundary,
+                                    ),
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        min_width: Val::Px(0.0),
+                                        margin: UiRect::left(Val::Px(168.0)),
+                                        display: if code.trim().is_empty() {
+                                            Display::Flex
+                                        } else {
+                                            Display::None
+                                        },
+                                        ..default()
+                                    },
+                                ));
+                            }
                         }
                     }
                 });
@@ -236,6 +266,28 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
     ));
     world.flush();
 }
+/// The warning under the `k`th price-code field: parts the CPQ couldn't price.
+#[derive(Component)]
+struct PriceGap(usize);
+
+/// Shows each [`PriceGap`] while its field is empty, as the codes are typed.
+fn show_price_gaps(
+    fields: Query<(&Name, &EditableText), With<TextInputField>>,
+    mut gaps: Query<(&PriceGap, &mut Node)>,
+) {
+    for (gap, mut node) in &mut gaps {
+        let name = format!("product-price-{}-field", gap.0);
+        let empty = fields
+            .iter()
+            .find(|(n, _)| n.as_str() == name)
+            .is_none_or(|(_, t)| t.value().to_string().trim().is_empty());
+        let want = if empty { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
+        }
+    }
+}
+
 fn field(world: &mut World, name: &str) -> String {
     let mut q = world.query_filtered::<(&Name, &EditableText), With<TextInputField>>();
     q.iter(world)
