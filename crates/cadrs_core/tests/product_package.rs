@@ -1037,3 +1037,18 @@ fn a_price_code_reaches_every_configuration_of_a_configured_part() {
         );
     }
 }
+
+/// Standard content (a screw from the library) is listed in the publish dialog like any part,
+/// with its part number, which prices it when it has no code.
+#[test]
+fn standard_content_is_listed_with_its_part_number() {
+    use cadrs_core::samples::{pneumatic_ex2 as ex2, pneumatic_ex3 as ex3};
+    let doc = ex3::document().unwrap();
+    let parts = product_package::priced_parts(&doc, ex2::ASSEMBLY);
+    let screw = parts
+        .iter()
+        .find(|p| p.name.starts_with("Hex cap"))
+        .unwrap_or_else(|| panic!("{parts:?}"));
+    assert_eq!(screw.part_number, "HCS-1/4-28-0.75-SS");
+    assert!(screw.gaps.is_empty(), "{screw:?}");
+}

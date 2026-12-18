@@ -59,9 +59,16 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
     let priced = product
         .map(|id| cadrs_core::product_package::priced_parts(&doc.doc, id))
         .unwrap_or_default();
-    let rows: Vec<(String, String, Vec<String>)> = priced
+    let rows: Vec<(String, String, Vec<String>, String)> = priced
         .iter()
-        .map(|p| (p.name.clone(), p.code.clone(), p.gaps.clone()))
+        .map(|p| {
+            (
+                p.name.clone(),
+                p.code.clone(),
+                p.gaps.clone(),
+                p.part_number.clone(),
+            )
+        })
         .collect();
     let (title, format, contents) = match product.and_then(|id| doc.doc.element(id)) {
         Some(studio) => (
@@ -180,7 +187,7 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                 ..default()
                             },
                         ));
-                        for (k, (name, code, gaps)) in rows.iter().enumerate() {
+                        for (k, (name, code, gaps, number)) in rows.iter().enumerate() {
                             g.spawn(Node {
                                 column_gap: Val::Px(8.0),
                                 align_items: AlignItems::Center,
@@ -206,7 +213,15 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                 r.spawn(
                                     TextInput::new(format!("product-price-{k}"))
                                         .value(code.clone())
-                                        .placeholder(tr("io-product-price-code-placeholder"))
+                                        // Without a code it's priced by its part number.
+                                        .placeholder(if number.is_empty() {
+                                            tr("io-product-price-code-placeholder")
+                                        } else {
+                                            tr_with(
+                                                "io-product-price-code-by",
+                                                &[("number", number.as_str())],
+                                            )
+                                        })
                                         .select_all_on_focus()
                                         .width(Val::Percent(100.0))
                                         .height(24.0)
@@ -234,7 +249,6 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                         Node {
                                             width: Val::Percent(100.0),
                                             min_width: Val::Px(0.0),
-                                            margin: UiRect::left(Val::Px(168.0)),
                                             display: if code.trim().is_empty() {
                                                 Display::Flex
                                             } else {
