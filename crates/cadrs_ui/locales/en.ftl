@@ -8194,6 +8194,7 @@ config-rule-name = name
 config-rule-remove = Remove the rule
 config-rule-placeholder = New rule: if Material = Aluminium then Thickness: 3 mm; 5 mm
 config-rule-tooltip = if <input> = <value> then <input>: <values>. Compare with = != < <= > >=. Values: a range (5 mm .. 30 mm), a list split by ; (3 mm; 5 mm), or a List's rows (M3; M4). Without "if", the rule always holds. A configuration that breaks a rule is refused; an emptied rule is removed.
+config-pick-colour = Pick a colour
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
