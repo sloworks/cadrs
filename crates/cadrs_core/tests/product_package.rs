@@ -1,0 +1,399 @@
+use cadrs_core::configuration::{ConfigInput, ValueKind};
+use cadrs_core::product_package::{self, Kind};
+use cadrs_core::{Document, DocumentMeta, Store, native};
+
+#[test]
+fn package_lists_inputs_and_carries_the_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("store"));
+    let mut doc = Document::new("Tables");
+    let studio = doc.elements[0].id;
+    assert!(product_package::manifest(&doc, studio).is_err());
+    let top = ConfigInput::list("Top", &["Oak", "Birch"]);
+    let rows = top.row_names();
+    let config = doc.elements[0].configuration_mut().unwrap();
+    config.inputs.push(top);
+    config
+        .inputs
+        .push(ConfigInput::value("Length", ValueKind::Length, 1200.0));
+    config.inputs.push(ConfigInput::checkbox("Shelf", true));
+    let meta = DocumentMeta::new("author", 100);
+    store.create(&doc, &meta).unwrap();
+    assert_eq!(product_package::studios(&doc).len(), 1);
+
+    let bytes = product_package::pack(&doc, &meta, &store, studio, &[]).unwrap();
+    let package = product_package::unpack(&bytes).unwrap();
+    let m = &package.manifest;
+    assert_eq!((m.format.as_str(), m.version), ("cadrs-product", 1));
+    assert_eq!(m.studio.id, studio.to_string());
+    assert_eq!(m.inputs.len(), 3);
+    match &m.inputs[0].kind {
+        Kind::List { options, default } => {
+            let names: Vec<_> = options.iter().map(|o| o.name.clone()).collect();
+            assert_eq!(names, rows);
+            assert_eq!(*default, options[0].id);
+        }
+        k => panic!("{k:?}"),
+    }
+    match &m.inputs[1].kind {
+        Kind::Value {
+            unit,
+            default,
+            limits,
+            ..
+        } => {
+            assert_eq!((unit.as_str(), *default), ("mm", 1200.0));
+            assert_eq!(*limits, Default::default());
+        }
+        k => panic!("{k:?}"),
+    }
+    assert_eq!(m.inputs[2].kind, Kind::Checkbox { default: true });
+    assert!(package.preview.is_some());
+    let model = native::unpack(&package.model).unwrap();
+    assert_eq!(model.file.document.id, doc.id);
+
+    // The JSON a PHP or TypeScript reader sees.
+    let json: serde_json::Value =
+        serde_json::from_slice(&serde_json::to_vec(&package.manifest).unwrap()).unwrap();
+    assert_eq!(json["inputs"][1]["type"], "value");
+    assert_eq!(json["inputs"][1]["limits"]["min"], serde_json::Value::Null);
+    assert_eq!(json["inputs"][0]["options"][1]["name"], "Birch");
+    assert_eq!(json["rules"], serde_json::json!([]));
+}
+
+#[test]
+fn newer_or_foreign_packages_are_refused() {
+    assert!(product_package::unpack(b"not a zip").is_err());
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("product.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(
+        &mut zip,
+        br#"{"format":"cadrs-product","version":99,"name":"","generator":"","document":{"id":"","name":""},"studio":{"id":"","name":""},"inputs":[]}"#,
+    )
+    .unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let err = product_package::unpack(&bytes).err().unwrap();
+    assert!(err.contains("newer"), "{err}");
+}
+
+/// The plate of `samples::with_hole` (60 × 40 with a Ø16 hole) with a "Size" List setting its
+/// depth (Thin 10 mm, Thick 20 mm) and a "Marked" Checkbox: four combinations.
+#[cfg(feature = "brep")]
+#[test]
+fn every_combination_is_prebuilt_with_its_model_and_bom() {
+    use cadrs_core::configuration::{
+        CellValue, ConfigureParameter, EditConfiguration, InputValue, ParamTarget,
+    };
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole::{self as wh, HOLE_VOLUME, PLATE};
+
+    let mut doc = Document::new("Plates");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Size", &["Thin", "Thick"]));
+    config.inputs.push(ConfigInput::checkbox("Marked", false));
+    let size = config.inputs[0].id;
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit configuration".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    h.execute(
+        &mut doc,
+        &ConfigureParameter {
+            element: el,
+            input: size,
+            target: ParamTarget::Field {
+                feature: PLATE,
+                label: "Depth".into(),
+                occurrence: 0,
+            },
+            name: None,
+        },
+    )
+    .unwrap();
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config.input_mut(size).unwrap().params[0].values[1] = CellValue::Expr("20 mm".into());
+    edit(&mut doc, &mut h, config);
+
+    let combos = product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+    assert_eq!(combos.len(), 4);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, el, &combos).unwrap();
+    let area = 60.0 * 40.0;
+    let volumes: Vec<f64> = built
+        .iter()
+        .map(|b| b.combination.bom.iter().filter_map(|row| row.volume).sum())
+        .collect();
+    for (v, want) in volumes.iter().zip([10.0, 10.0, 20.0, 20.0]) {
+        assert!(
+            (v - (area * want - HOLE_VOLUME)).abs() < 1e-3,
+            "{volumes:?}"
+        );
+    }
+    assert!(cadrs_core::glb::read(&built[0].glb).is_ok());
+    // Each node names its part, as the BOM row does, the same in every combination.
+    let ids = node_ids(&built[0].glb);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(built[0].combination.bom[0].parts, ids);
+    assert_eq!(node_ids(&built[3].glb), ids);
+    let thick = &built[2].combination;
+    let InputValue::Row(row) = combos[2].get(size).unwrap().clone() else {
+        panic!()
+    };
+    assert_eq!(thick.values[&size.to_string()], row.to_string());
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("store"));
+    let meta = DocumentMeta::new("author", 100);
+    store.create(&doc, &meta).unwrap();
+    let bytes = product_package::pack(&doc, &meta, &store, el, &built).unwrap();
+    let package = product_package::unpack(&bytes).unwrap();
+    assert_eq!(package.manifest.combinations.len(), 4);
+    assert_eq!(package.models.len(), 4);
+    assert_eq!(
+        package.manifest.combinations[3].model,
+        "combinations/c004.glb"
+    );
+}
+
+/// The `extras.partId` of each node of a GLB.
+#[allow(dead_code)]
+fn node_ids(glb: &[u8]) -> Vec<String> {
+    let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+    json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["extras"]["partId"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// A Value's limits and the rules reach `product.json`; a whole-number range is pre-built at
+/// each of its numbers, and a combination a rule refuses is not built.
+#[test]
+fn limits_and_rules_reach_the_package_and_rules_drop_combinations() {
+    use cadrs_core::configuration::{ConfigRule, Effect, ValueLimits};
+    let mut doc = Document::new("Tables");
+    let studio = doc.elements[0].id;
+    let top = ConfigInput::list("Top", &["Oak", "Glass"]);
+    let (top_id, glass) = (top.id, top.row_names()[1].clone());
+    let mut legs = ConfigInput::value("Legs", ValueKind::Number, 4.0);
+    if let cadrs_core::configuration::InputKind::Value { limits, .. } = &mut legs.kind {
+        *limits = ValueLimits {
+            min: Some(3.0),
+            max: Some(6.0),
+            allowed: Vec::new(),
+            whole: true,
+        };
+    }
+    let legs_id = legs.id;
+    let config = doc.elements[0].configuration_mut().unwrap();
+    config.inputs.push(top);
+    config.inputs.push(legs);
+    let units = cadrs_sketch::units::Units::default();
+    let (when, then) = config
+        .parse_rule(&format!("if Top = {glass} then Legs: 4; 6"), &units)
+        .unwrap();
+    config.rules.push(ConfigRule {
+        name: "Glass legs".into(),
+        enabled: true,
+        when,
+        then,
+    });
+    assert!(matches!(config.rules[0].then, Effect::Limit { .. }));
+
+    let m = product_package::manifest(&doc, studio).unwrap();
+    let json = serde_json::to_value(&m).unwrap();
+    let legs_json = &json["inputs"][1];
+    assert_eq!(legs_json["limits"]["min"], 3.0);
+    assert_eq!(legs_json["limits"]["max"], 6.0);
+    assert_eq!(legs_json["limits"]["whole"], true);
+    assert_eq!(legs_json["step"], 1.0);
+    let rule = &json["rules"][0];
+    assert_eq!(rule["name"], "Glass legs");
+    assert_eq!(rule["when"]["input"], top_id.to_string());
+    assert_eq!(rule["when"]["op"], "=");
+    let glass_id = match &m.inputs[0].kind {
+        Kind::List { options, .. } => options[1].id.clone(),
+        k => panic!("{k:?}"),
+    };
+    assert_eq!(rule["when"]["value"], glass_id);
+    assert_eq!(rule["then"]["restrict"], legs_id.to_string());
+    assert_eq!(rule["then"]["allowed"], serde_json::json!([4.0, 6.0]));
+
+    // Oak: 3, 4, 5, 6 legs; Glass: 4 and 6 only.
+    let combos = product_package::combinations(&doc.elements[0].configuration).unwrap();
+    assert_eq!(combos.len(), 6);
+}
+
+/// An assembly's exploded view goes into the package as steps on the GLB's nodes, in metres
+/// with +Y up, each instance's nodes named by the instance.
+#[cfg(feature = "brep")]
+#[test]
+fn an_exploded_view_reaches_the_package() {
+    use cadrs_core::assembly::explode::{
+        ExplodeMotion, ExplodeStep, ExplodedView, ExplodedViewId, SetExplodedView,
+    };
+    use cadrs_core::samples::flange as fl;
+    let mut doc = fl::document().unwrap();
+    let mut h = cadrs_core::History::default();
+    let mut v = ExplodedView::new(ExplodedViewId::from_u128(0x850_1), "Exploded view 1");
+    v.steps.push(ExplodeStep {
+        instances: vec![fl::SCREW],
+        motion: ExplodeMotion::Translate {
+            direction: [0.0, 0.0, 1.0],
+            distance: 100.0,
+        },
+    });
+    h.execute(
+        &mut doc,
+        &SetExplodedView {
+            element: fl::ASSEMBLY,
+            view: v,
+        },
+    )
+    .unwrap();
+    doc.element_mut(fl::ASSEMBLY)
+        .unwrap()
+        .configuration
+        .inputs
+        .push(ConfigInput::checkbox("Painted", false));
+    let el = doc.element(fl::ASSEMBLY).unwrap();
+    let combos = product_package::combinations(&el.configuration).unwrap();
+    assert_eq!(combos.len(), 2);
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, fl::ASSEMBLY, &combos).unwrap();
+    let c = &built[0].combination;
+    assert_eq!(c.bom.len(), 2, "{:?}", c.bom);
+    let ids = node_ids(&built[0].glb);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(c.explode.len(), 1);
+    let step = &c.explode[0];
+    assert_eq!(step.order, 1);
+    assert_eq!(step.parts.len(), 1);
+    assert!(ids.contains(&step.parts[0]));
+    // The Top plane's +Z is GLB's +Y; 100 mm is 0.1 m.
+    assert_eq!(step.direction, Some([0.0, 1.0, -0.0]));
+    assert!((step.distance.unwrap() - 0.1).abs() < 1e-12);
+}
+
+/// #850 in the package: a Material and an Appearance column give each combination's parts their
+/// material, mass and colour, and a combined "Price code for CPQ" (`PLT-{Material}`) is read for
+/// each combination.
+#[cfg(feature = "brep")]
+#[test]
+fn configured_materials_appearances_and_properties_reach_the_package() {
+    use cadrs_core::configuration::{
+        CellValue, ConfigureParameter, EditConfiguration, ParamTarget,
+    };
+    use cadrs_core::properties::{
+        AddPropertyDefinition, PropertyKey, PropertyKind, PropertyOwner, PropertyValue,
+        SetProperties,
+    };
+    use cadrs_core::samples::gear_cover::DocHistory;
+    use cadrs_core::samples::with_hole::{self as wh, PLATE_PART};
+
+    let mut doc = Document::new("Plates");
+    let el = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::build_in(&mut DocHistory(&mut doc, &mut h), el).unwrap();
+    let price = AddPropertyDefinition::id_in(&doc);
+    h.execute(
+        &mut doc,
+        &AddPropertyDefinition {
+            name: "Price code for CPQ".into(),
+            kind: PropertyKind::Text,
+        },
+    )
+    .unwrap();
+    h.execute(
+        &mut doc,
+        &SetProperties {
+            owners: vec![PropertyOwner::Part {
+                element: el,
+                part: PLATE_PART,
+            }],
+            values: vec![(
+                PropertyKey::Custom(price),
+                PropertyValue::Text("PLT-{Material}".into()),
+            )],
+            label: "Set".into(),
+        },
+    )
+    .unwrap();
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    config
+        .inputs
+        .push(ConfigInput::list("Finish", &["Plastic", "Metal"]));
+    let finish = config.inputs[0].id;
+    let edit = |doc: &mut Document, h: &mut cadrs_core::History, c| {
+        h.execute(
+            doc,
+            &EditConfiguration {
+                element: el,
+                configuration: c,
+                label: "Edit configuration".into(),
+            },
+        )
+        .unwrap();
+    };
+    edit(&mut doc, &mut h, config);
+    for key in [PropertyKey::Material, PropertyKey::Appearance] {
+        h.execute(
+            &mut doc,
+            &ConfigureParameter {
+                element: el,
+                input: finish,
+                target: ParamTarget::Property {
+                    part: PLATE_PART,
+                    key,
+                },
+                name: None,
+            },
+        )
+        .unwrap();
+    }
+    let mut config = doc.element(el).unwrap().configuration.clone();
+    let i = config.input_mut(finish).unwrap();
+    i.params[0].values = vec![
+        CellValue::Expr("ABS".into()),
+        CellValue::Expr("Aluminum - 1060".into()),
+    ];
+    i.params[1].values = vec![
+        CellValue::Expr("#FF0000".into()),
+        CellValue::Expr("#0000FF 50%".into()),
+    ];
+    edit(&mut doc, &mut h, config);
+
+    let combos = product_package::combinations(&doc.element(el).unwrap().configuration).unwrap();
+    let mut r = cadrs_core::rebuild::Rebuilder::new();
+    let built = product_package::prebuild(&mut r, &doc, el, &combos).unwrap();
+    let rows: Vec<_> = built.iter().map(|b| b.combination.bom[0].clone()).collect();
+    assert_eq!(rows[0].material.as_deref(), Some("ABS"));
+    assert_eq!(rows[1].material.as_deref(), Some("Aluminum - 1060"));
+    assert_eq!(rows[0].appearance.as_deref(), Some("#FF0000"));
+    assert_eq!(rows[1].appearance.as_deref(), Some("#0000FF 50%"));
+    // Same volume, so the masses differ by the densities alone.
+    let (m0, m1) = (rows[0].mass.unwrap(), rows[1].mass.unwrap());
+    assert!(m1 > 2.0 * m0, "{m0} {m1}");
+    let code = |k: usize| {
+        let c = &built[k].combination;
+        c.parts[&c.bom[0].parts[0]].properties["Price code for CPQ"].clone()
+    };
+    assert_eq!(code(0), "PLT-ABS");
+    assert_eq!(code(1), "PLT-Aluminum - 1060");
+}
