@@ -70,6 +70,9 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
             )
         })
         .collect();
+    let no_floor = product
+        .and_then(|id| doc.doc.element(id))
+        .is_some_and(|e| cadrs_core::product_package::floor_plane(e).is_none());
     let (title, format, contents) = match product.and_then(|id| doc.doc.element(id)) {
         Some(studio) => (
             tr("io-product-title"),
@@ -259,6 +262,30 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                                     ));
                             }
                         }
+                    }
+                    // The plane the CPQ stands the product on, else a warning.
+                    if no_floor {
+                        g.spawn(t.text(
+                            tr_with(
+                                "io-product-no-floor",
+                                &[("plane", cadrs_core::product_package::FLOOR_PLANE)],
+                            ),
+                            t.font_sm,
+                            FontWeight::NORMAL,
+                            t.danger,
+                        ))
+                        .insert((
+                            Name::new("product-no-floor"),
+                            TextLayout::new(
+                                bevy::text::Justify::Left,
+                                bevy::text::LineBreak::WordBoundary,
+                            ),
+                            Node {
+                                width: Val::Percent(100.0),
+                                min_width: Val::Px(0.0),
+                                ..default()
+                            },
+                        ));
                     }
                 });
             })
@@ -493,6 +520,19 @@ fn write_package(
                     &[("path", &path.display().to_string())],
                 )),
             );
+            if product.is_some()
+                && prebuilt
+                    .first()
+                    .is_some_and(|p| p.combination.floor.is_none())
+            {
+                notify(
+                    world,
+                    Notification::warning(tr_with(
+                        "io-product-no-floor",
+                        &[("plane", cadrs_core::product_package::FLOOR_PLANE)],
+                    )),
+                );
+            }
             if !unpriced.is_empty() {
                 notify(
                     world,

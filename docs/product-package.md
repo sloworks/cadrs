@@ -84,5 +84,11 @@ the reader's side.
   (`point` in m, `axis`, `angle` in radians), all in the GLB's frame (+Y up). Steps play in
   `order`, each from where the earlier left its parts. A combination has its own; the
   top-level one is the first combination's.
+- `floor` (on a combination and in its `bom.json`) is where the studio's plane named
+  `cpq-floor-plane` (any case) lies, as sloworks/cadrs-cpq `docs/package-format.md` "Floor plane
+  (room mode)" reads it: `name` (as written), `origin` (m), `normal` (unit, from the floor into
+  the product), `xAxis` (the plane's x, the product's 0° in the room), all in the GLB's frame
+  (+Y up). Without the plane it is left out (the CPQ stands the model on its box's lowest
+  point), and Publish product package warns, in the dialog and after publishing.
 - A reader refuses a `version` above the one it knows. Fields added later are optional, so a
   version 1 reader ignores what it does not know.
