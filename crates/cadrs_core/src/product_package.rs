@@ -865,8 +865,8 @@ pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_jso
         },
         "parts": parts,
         "rows": rows,
-        // The viewer's Explode button plays these; a turn (no direction) it can't, so left out.
-        "explode": c.explode.iter().filter(|s| s.direction.is_some()).collect::<Vec<_>>(),
+        // The viewer's Explode button plays these: moves and turns.
+        "explode": c.explode,
     })
 }
 

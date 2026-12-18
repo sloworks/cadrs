@@ -279,6 +279,14 @@ fn an_exploded_view_reaches_the_package() {
             distance: 100.0,
         },
     });
+    v.steps.push(ExplodeStep {
+        instances: vec![fl::SCREW],
+        motion: ExplodeMotion::Rotate {
+            point: [0.0, 0.0, 100.0],
+            axis: [1.0, 0.0, 0.0],
+            angle: std::f64::consts::FRAC_PI_2,
+        },
+    });
     h.execute(
         &mut doc,
         &SetExplodedView {
@@ -301,10 +309,20 @@ fn an_exploded_view_reaches_the_package() {
     assert_eq!(c.bom.len(), 2, "{:?}", c.bom);
     let ids = node_ids(&built[0].glb);
     assert_eq!(ids.len(), 2);
-    assert_eq!(c.explode.len(), 1);
+    assert_eq!(c.explode.len(), 2);
     // bom.json carries it too, for the CPQ page's viewer.
     let bom = product_package::bom_file(&doc, fl::ASSEMBLY, c);
-    assert_eq!(bom["explode"].as_array().unwrap().len(), 1);
+    let steps = bom["explode"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    // A turn: point in metres with +Y up, axis likewise, angle in radians.
+    let turn = &steps[1]["rotate"];
+    assert_eq!(steps[1]["order"], 2);
+    assert!(
+        (turn["point"][1].as_f64().unwrap() - 0.1).abs() < 1e-12,
+        "{turn}"
+    );
+    assert_eq!(turn["axis"][0], 1.0);
+    assert!((turn["angle"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
     let step = &c.explode[0];
     assert_eq!(step.order, 1);
     assert_eq!(step.parts.len(), 1);
