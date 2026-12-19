@@ -444,6 +444,53 @@ fn configured_materials_appearances_and_properties_reach_the_package() {
     };
     assert_eq!(code(0), "PLT-ABS");
     assert_eq!(code(1), "PLT-Aluminum - 1060");
+    // Area m²: the 60 × 40 top less the Ø16 hole.
+    let area = |k: usize| {
+        let c = &built[k].combination;
+        c.parts[&c.bom[0].parts[0]].properties[product_package::AREA].clone()
+    };
+    let want = (60.0 * 40.0 - std::f64::consts::PI * 64.0) / 1e6;
+    assert!(
+        (area(0).parse::<f64>().unwrap() - want).abs() < 1e-6,
+        "{}",
+        area(0)
+    );
+    let c = &built[0].combination;
+    assert_eq!(
+        c.parts[&c.bom[0].parts[0]].properties[product_package::LENGTH],
+        "0.06"
+    );
+
+    // A typed Area m² is kept.
+    let typed = AddPropertyDefinition::id_in(&doc);
+    h.execute(
+        &mut doc,
+        &AddPropertyDefinition {
+            name: product_package::AREA.into(),
+            kind: PropertyKind::Number,
+        },
+    )
+    .unwrap();
+    h.execute(
+        &mut doc,
+        &SetProperties {
+            owners: vec![PropertyOwner::Part {
+                element: el,
+                part: PLATE_PART,
+            }],
+            values: vec![(
+                PropertyKey::Custom(typed),
+                PropertyValue::Text("1.5".into()),
+            )],
+            label: "Set".into(),
+        },
+    )
+    .unwrap();
+    let c = &product_package::prebuild(&mut r, &doc, el, &combos[..1]).unwrap()[0].combination;
+    assert_eq!(
+        c.parts[&c.bom[0].parts[0]].properties[product_package::AREA],
+        "1.5"
+    );
 }
 
 /// Publish product package notes parts without a "Price code for CPQ": the parts are listed once

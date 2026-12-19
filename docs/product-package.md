@@ -50,7 +50,8 @@ the reader's side.
                  "material": "Oak", "appearance": "#9B6B3D", "volume": 14400000.0, "mass": 9.5 } ],
       "parts": { "5d…-0": { "name": "Top", "partNumber": "T-100", "material": "Oak",
                             "appearance": "#9B6B3D", "mass": 9.5, "volume": 14400000.0,
-                            "properties": { "Part number": "T-100", "Price code for CPQ": "TOP-Oak" } } },
+                            "properties": { "Part number": "T-100", "Price code for CPQ": "TOP-Oak",
+                                            "Area m²": "1.44", "Length m": "1.6" } } },
       "explode": [ … ] }
   ]
 }
@@ -73,6 +74,9 @@ the reader's side.
   each List option, both Checkbox states, and a Value's `allowed` values, each whole number of a
   whole-number range, or its default alone. `values` gives each input's value by input id.
   More than 200 combinations publishes none, and `combinations` is empty.
+- Each part's `properties` carry "Area m²" (its largest flat face: faces in one plane facing one
+  way added up, holes left out) and "Length m" (its longest side) for the CPQ's per-m² and
+  per-metre prices, measured per combination; a typed property of the same name wins.
 - A combination's `bom` lists its solid parts, its instances' included: `volume` in mm³, `mass`
   in kg (`null` without a material), `material` and `appearance` as that combination shows them
   (a Material or Appearance column's value, else the part's), `parts` its GLB node ids.
