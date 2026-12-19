@@ -28,7 +28,10 @@ on a real product yet.
   which go in at export), or cache them between publishes.
 
 ### ☐ Pick the tab to publish
-The dialog publishes the active tab if configured, else the first configured one.
+The dialog publishes the active Part Studio or Assembly (one without a configuration as one
+combination), else the first configured one.
+
+- **Open:** a picker in the dialog for another tab.
 
 ### ☐ Two pre-build outputs
 Publish product package writes each combination's BOM inline in `product.json`;

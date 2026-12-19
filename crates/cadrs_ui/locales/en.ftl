@@ -2242,6 +2242,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# The view's right-click menu on empty space: every mate's marker (a Fastened mate's crossed box…) on or off.
+view-ctx-hide-mate-markers = Hide constraint markers
+view-ctx-show-mate-markers = Show constraint markers
 # Every plane of the Part Studio: its three default planes and its Plane features.
 view-ctx-show-all-planes = Show all planes
 view-ctx-hide-all-planes = Hide all planes
@@ -6033,7 +6036,7 @@ io-product-title = Publish product package
 io-product-format = cadrs product package (*.cadrs-product)
 # { $studio } is the Part Studio's name; { $inputs } how many configuration inputs it has.
 io-product-contents = { $studio } with its { $inputs } configuration inputs, their defaults and limits, a model and parts list for every combination, and the whole document.
-io-product-none = No Part Studio in this document has a configuration to publish
+io-product-none = Open the Part Studio or Assembly to publish
 io-product-prebuilding = Pre-building every combination for the product package…
 # { $error } is why (an English technical message, e.g. too many combinations).
 io-product-not-prebuilt = Publishing without pre-built combinations: { $error }
