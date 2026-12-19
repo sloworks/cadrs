@@ -269,6 +269,7 @@ fn assembly_instances_build_their_own_configurations() {
         InstanceConfiguration {
             studio: d.el,
             values,
+            preset: None,
         }
     };
     let (thin, thick) = (
@@ -352,7 +353,7 @@ fn assembly_instances_build_their_own_configurations() {
 }
 
 #[test]
-fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
+fn instances_of_a_configured_studio_take_its_defaults_and_one_numbering() {
     let mut doc = Document::new("Configured plate");
     let el = doc.elements[0].id;
     let mut h = History::default();
@@ -369,7 +370,8 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
     // Thin <1> and Thick <2>: one sequence for the studio's part.
     let ii = instances(&d);
     assert_eq!(ii.iter().map(|i| i.index).collect::<Vec<_>>(), vec![1, 2]);
-    // An instance inserted without a configuration takes the studio's active one (Thin).
+    // An instance inserted without a configuration takes the author's defaults (Thin), not
+    // what the studio happens to show.
     d.pick("Size", d.row("Size", "Thick"));
     let id = InstanceId::new();
     d.run(&InsertInstance {
@@ -388,10 +390,8 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
     let c = i.configuration.expect("configured");
     assert_eq!(
         c.values.get(d.input("Size").id),
-        Some(&d.row("Size", "Thick"))
+        Some(&d.row("Size", "Thin"))
     );
-    // It keeps it when the studio shows another.
-    d.pick("Size", d.row("Size", "Thin"));
     let src = instances(&d)
         .into_iter()
         .find(|i| i.id == id)
@@ -399,7 +399,7 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
         .source;
     rel(
         Doc::volume_of(d.d.element(src.element()).unwrap()),
-        AREA * 20.0 - HOLE_VOLUME,
+        AREA * 10.0 - HOLE_VOLUME,
     );
 }
 
@@ -531,6 +531,7 @@ fn the_bom_lists_each_configuration_with_its_own_properties() {
     i.configuration = Some(InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     });
     d.run(&InsertInstance {
         element: asm,
@@ -634,6 +635,7 @@ impl Doc {
         InstanceConfiguration {
             studio: self.el,
             values: self.cfg().complete(&values),
+            preset: None,
         }
     }
 }
@@ -866,6 +868,58 @@ fn a_derived_feature_derives_its_own_configuration() {
     rel(volume(&d), AREA * 10.0 - HOLE_VOLUME);
 }
 
+/// Renaming a custom property rewrites `{old name}` in a configuration table's text cells;
+/// removing it takes its column.
+#[test]
+fn a_property_rename_and_remove_reach_the_configuration_table() {
+    use cadrs_core::properties::{
+        self as props, AddPropertyDefinition, PropertyKey, PropertyKind, PropertyOwner,
+        RemovePropertyDefinition, RenamePropertyDefinition,
+    };
+    let mut d = Doc::sized();
+    d.run(&AddPropertyDefinition {
+        name: "Finish".into(),
+        kind: PropertyKind::Text,
+    });
+    let id = d.d.properties.definitions[0].id;
+    let size = d.input("Size").id;
+    for key in [PropertyKey::Description, PropertyKey::Custom(id)] {
+        d.run(&ConfigureParameter {
+            element: d.el,
+            input: size,
+            target: ParamTarget::Property {
+                part: PLATE_PART,
+                key,
+            },
+            name: None,
+        });
+    }
+    d.edit(|c| {
+        let i = c.input_mut(size).unwrap();
+        i.params[1].values[1] = CellValue::Expr("Plate {finish}".into());
+        i.params[2].values[1] = CellValue::Expr("Anodized".into());
+    });
+    d.run(&RenamePropertyDefinition {
+        id,
+        name: "Surface".into(),
+    });
+    assert_eq!(
+        d.input("Size").params[1].values[1],
+        CellValue::Expr("Plate {Surface}".into())
+    );
+    d.pick("Size", d.row("Size", "Thick"));
+    let owner = PropertyOwner::Part {
+        element: d.el,
+        part: PLATE_PART,
+    };
+    assert_eq!(
+        props::text(&d.d, owner, PropertyKey::Description, None),
+        "Plate Anodized"
+    );
+    d.run(&RemovePropertyDefinition { id });
+    assert_eq!(d.input("Size").params.len(), 2);
+}
+
 #[test]
 fn a_configuration_sets_part_properties() {
     use cadrs_core::properties::{
@@ -954,6 +1008,7 @@ fn a_configuration_sets_part_properties() {
     let thick = InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     };
     let mut i = Instance::new(
         InstanceId::new(),
@@ -990,11 +1045,7 @@ fn a_configuration_sets_part_properties() {
     assert_eq!(text(&d, PropertyKey::PartNumber), "PL-10");
 
     // Mass and Unit of measure can't be configured, nor a custom value of the wrong kind.
-    for key in [
-        PropertyKey::Mass,
-        PropertyKey::UnitOfMeasure,
-        PropertyKey::Material,
-    ] {
+    for key in [PropertyKey::Mass, PropertyKey::UnitOfMeasure] {
         let r = d.h.execute(
             &mut d.d,
             &ConfigureParameter {
@@ -1142,6 +1193,7 @@ fn a_property_combines_other_properties_and_configuration_inputs() {
     let thin = InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     };
     let asm = ElementId::new();
     d.run(&AddElement {
@@ -1191,4 +1243,467 @@ fn a_length_input_reads_in_the_document_s_units() {
     assert_eq!(input_text(&d.d, d.el, "Length").as_deref(), Some("50.8"));
     d.d.units.length = cadrs_sketch::units::LengthUnit::Inch;
     assert_eq!(input_text(&d.d, d.el, "length").as_deref(), Some("2"));
+}
+
+/// #850: a Value input's range and allowed values refuse a value outside them (shown, an
+/// instance's) and leave the configuration as it was; new limits the shown value breaks are
+/// refused too.
+#[test]
+fn a_value_outside_its_limits_is_refused() {
+    use cadrs_core::configuration::{ValueKind, ValueLimits};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::value("Thick", ValueKind::Length, 10.0))
+    });
+    d.set_depth("#Thick", 10.0);
+    let id = d.input("Thick").id;
+    let set_limits = |d: &mut Doc, limits: ValueLimits| {
+        let mut c = d.cfg();
+        let InputKind::Value { limits: l, .. } = &mut c.input_mut(id).unwrap().kind else {
+            unreachable!()
+        };
+        *l = limits;
+        d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+    };
+    let try_pick = |d: &mut Doc, x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(id, InputValue::Number(x));
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values,
+            },
+        )
+    };
+    set_limits(
+        &mut d,
+        ValueLimits {
+            min: Some(5.0),
+            max: Some(30.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = try_pick(&mut d, 40.0).unwrap_err().to_string();
+    assert!(err.contains("above the maximum"), "{err}");
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    try_pick(&mut d, 20.0).unwrap();
+    rel(d.volume(), AREA * 20.0 - HOLE_VOLUME);
+
+    // A maximum below the value shown, a minimum above the maximum, a default outside: refused.
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                max: Some(15.0),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                min: Some(30.0),
+                max: Some(20.0),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                min: Some(12.0),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+
+    // Allowed values compare as values: 2 cm is the allowed 20 mm.
+    set_limits(
+        &mut d,
+        ValueLimits {
+            allowed: vec![10.0, 20.0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = try_pick(&mut d, 15.0).unwrap_err().to_string();
+    assert!(err.contains("not one of the allowed values"), "{err}");
+    let cm = cadrs_sketch::units::eval("2 cm", cadrs_sketch::units::Quantity::Length).unwrap();
+    try_pick(&mut d, cm).unwrap();
+    try_pick(&mut d, 10.0).unwrap();
+
+    // An instance's value is held to them as well.
+    let asm = ElementId::new();
+    d.run(&AddElement {
+        id: asm,
+        kind: NewElementKind::Assembly,
+        name: None,
+        after: None,
+    });
+    let instance = |x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(id, InputValue::Number(x));
+        let mut i = Instance::new(
+            InstanceId::new(),
+            InstanceSource::Part {
+                element: d.el,
+                part: PLATE_PART,
+            },
+            Pose::default(),
+        );
+        i.configuration = Some(InstanceConfiguration {
+            studio: d.el,
+            values,
+            preset: None,
+        });
+        InsertInstance {
+            element: asm,
+            instance: i,
+        }
+    };
+    assert!(d.h.execute(&mut d.d, &instance(15.0)).is_err());
+    d.run(&instance(20.0));
+    // Limits an instance's value breaks are refused.
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                allowed: vec![10.0],
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+}
+
+/// #850: a field that reads a Value input, typed over, sets the input in the configuration
+/// shown (refused outside its limits) and keeps reading it; Configure connects and disconnects.
+#[test]
+fn a_field_reading_a_value_input_is_held_to_its_limits() {
+    use cadrs_core::configuration::{ConnectValue, Resolved, ValueKind, ValueLimits};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        let mut i = ConfigInput::value("Thick", ValueKind::Length, 10.0);
+        if let InputKind::Value { limits, .. } = &mut i.kind {
+            *limits = ValueLimits {
+                min: Some(5.0),
+                max: Some(30.0),
+                ..Default::default()
+            };
+        }
+        c.inputs.push(i);
+    });
+    let id = d.input("Thick").id;
+    let shown = |d: &Doc| {
+        let i = d.input("Thick");
+        i.resolve_value(d.cfg().active.get(id))
+    };
+    // Configure ▸ Depth ▸ Thick: the field reads #Thick, which takes its 10 mm.
+    d.run(&ConnectValue {
+        element: d.el,
+        input: id,
+        target: depth_target(),
+    });
+    assert_eq!(d.depth().1, "#Thick");
+
+    d.set_depth("25 mm", 25.0);
+    assert_eq!(d.depth().1, "#Thick");
+    assert_eq!(shown(&d), Resolved::Number(25.0));
+    rel(d.volume(), AREA * 25.0 - HOLE_VOLUME);
+
+    let mut e = d
+        .studio()
+        .feature(PLATE)
+        .unwrap()
+        .extrude()
+        .unwrap()
+        .clone();
+    e.depth = 40.0;
+    e.depth_expr = "40 mm".into();
+    let r = d.h.execute(
+        &mut d.d,
+        &SetFeature {
+            element: d.el,
+            feature: PLATE,
+            kind: FeatureKind::Extrude(e),
+            label: "Edit Extrude 1".into(),
+        },
+    );
+    let err = r.unwrap_err().to_string();
+    assert!(err.contains("above the maximum"), "{err}");
+    assert_eq!(d.depth().1, "#Thick");
+    rel(d.volume(), AREA * 25.0 - HOLE_VOLUME);
+
+    // Configure again: no longer read; the field keeps 25 mm and takes any value.
+    d.run(&ConnectValue {
+        element: d.el,
+        input: id,
+        target: depth_target(),
+    });
+    assert_ne!(d.depth().1, "#Thick");
+    rel(d.depth().0, 25.0);
+    d.set_depth("40 mm", 40.0);
+    assert_eq!(shown(&d), Resolved::Number(25.0));
+}
+
+/// #850: a List's Material and Appearance columns give the part each row's material (its mass
+/// follows) and colour; a name no library has is refused.
+#[test]
+fn a_configuration_sets_a_parts_material_and_appearance() {
+    use cadrs_core::properties::PropertyKey;
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Finish", &["Plastic", "Metal"]))
+    });
+    let finish = d.input("Finish").id;
+    for key in [PropertyKey::Material, PropertyKey::Appearance] {
+        d.run(&ConfigureParameter {
+            element: d.el,
+            input: finish,
+            target: ParamTarget::Property {
+                part: PLATE_PART,
+                key,
+            },
+            name: None,
+        });
+    }
+    d.edit(|c| {
+        let i = c.input_mut(finish).unwrap();
+        i.params[0].values = vec![
+            CellValue::Expr("ABS".into()),
+            CellValue::Expr("Aluminum - 1060".into()),
+        ];
+        i.params[1].values = vec![
+            CellValue::Expr("#ff0000".into()),
+            CellValue::Expr("#0000FF 50%".into()),
+        ];
+    });
+    let props = |d: &Doc| {
+        d.studio()
+            .part_props()
+            .iter()
+            .find(|p| p.part == PLATE_PART)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(props(&d).material.unwrap().name, "ABS");
+    assert_eq!(props(&d).appearance.unwrap().hex(), "#FF0000");
+    d.pick("Finish", d.row("Finish", "Metal"));
+    let p = props(&d);
+    assert_eq!(p.material.unwrap().name, "Aluminum - 1060");
+    let a = p.appearance.unwrap();
+    assert_eq!((a.hex(), a.opacity_percent()), ("#0000FF".to_string(), 50));
+
+    // A material no library has, or a colour that isn't one: refused.
+    for (j, bad) in [(0, "Unobtainium"), (1, "red")] {
+        let mut c = d.cfg();
+        c.input_mut(finish).unwrap().params[j].values[0] = CellValue::Expr(bad.into());
+        let r = d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        );
+        assert!(r.is_err(), "{bad}");
+    }
+}
+
+/// #850: rules keep an input to values while a condition holds; a configuration, an edit or a
+/// new rule that breaks one is refused; a rule reads back as typed and goes with its input.
+#[test]
+fn rules_keep_inputs_to_values_while_their_condition_holds() {
+    use cadrs_core::configuration::{ConfigRule, ValueKind};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Material", &["Steel", "Aluminium"]));
+        c.inputs
+            .push(ConfigInput::value("Thick", ValueKind::Length, 10.0));
+    });
+    d.set_depth("#Thick", 10.0);
+    let units = d.d.units;
+    let add_rule = |d: &mut Doc, text: &str| {
+        let mut c = d.cfg();
+        let (when, then) = c.parse_rule(text, &units).unwrap();
+        c.rules.push(ConfigRule {
+            name: "Thin aluminium".into(),
+            enabled: true,
+            when,
+            then,
+        });
+        d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+    };
+    let text = "if Material = Aluminium then Thick: 5 mm; 10 mm";
+    add_rule(&mut d, text).unwrap();
+    let c = d.cfg();
+    assert_eq!(c.rule_text(&c.rules[0]), text);
+
+    let thick = d.input("Thick").id;
+    let set_thick = |d: &mut Doc, x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(thick, InputValue::Number(x));
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values,
+            },
+        )
+    };
+    // Steel: any thickness.
+    set_thick(&mut d, 7.0).unwrap();
+    // Aluminium with 7 mm: refused, nothing changes.
+    let mut values = ConfigValues::default();
+    values.set(d.input("Material").id, d.row("Material", "Aluminium"));
+    let err =
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values: values.clone(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Thin aluminium") && err.contains("allowed"),
+        "{err}"
+    );
+    // (The 10 mm deep hole goes through the 7 mm plate.)
+    rel(d.volume(), AREA * 7.0 - HOLE_VOLUME * 0.7);
+    set_thick(&mut d, 5.0).unwrap();
+    d.run(&SetActiveConfiguration {
+        element: d.el,
+        values,
+    });
+    // Typed in the Extrude: held to the rule too.
+    let mut e = d
+        .studio()
+        .feature(PLATE)
+        .unwrap()
+        .extrude()
+        .unwrap()
+        .clone();
+    e.depth = 7.0;
+    e.depth_expr = "7 mm".into();
+    assert!(
+        d.h.execute(
+            &mut d.d,
+            &SetFeature {
+                element: d.el,
+                feature: PLATE,
+                kind: FeatureKind::Extrude(e),
+                label: "Edit".into(),
+            },
+        )
+        .is_err()
+    );
+    // A new rule the configuration shown breaks: refused.
+    assert!(add_rule(&mut d, "Thick: 6 mm .. 20 mm").is_err());
+    // A List kept to rows, and a bad rule's message.
+    assert!(
+        d.cfg()
+            .parse_rule("if Thick > 8 then Material: Copper", &units)
+            .is_err()
+    );
+    assert!(add_rule(&mut d, "if Thick > 8 mm then Material: Steel").is_ok());
+    // Its input removed: the rule goes with it.
+    d.edit(|c| c.inputs.retain(|i| i.name != "Material"));
+    assert!(
+        d.cfg()
+            .rules
+            .iter()
+            .all(|r| !d.cfg().rule_text(r).contains("Material"))
+    );
+}
+
+/// #850: one column suppresses a whole feature folder per row; unpacking the folder removes the
+/// column and leaves the features as they are.
+#[test]
+fn a_column_suppresses_a_whole_folder() {
+    use cadrs_core::commands::{CreateFolder, UnpackFolder};
+    use cadrs_core::ids::FeatureId;
+    let mut d = Doc::new();
+    let folder = FeatureId::from_u128(0x850_f01d);
+    d.run(&CreateFolder {
+        element: d.el,
+        folder,
+        name: Some("Hole".into()),
+        features: vec![wh::HOLE_SKETCH, HOLE],
+    });
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Holes", &["With", "Without"]))
+    });
+    let holes = d.input("Holes").id;
+    d.run(&ConfigureParameter {
+        element: d.el,
+        input: holes,
+        target: ParamTarget::FolderSuppressed {
+            folder,
+            features: Vec::new(),
+        },
+        name: None,
+    });
+    let p = &d.input("Holes").params[0];
+    assert_eq!(
+        p.target,
+        ParamTarget::FolderSuppressed {
+            folder,
+            features: vec![wh::HOLE_SKETCH, HOLE]
+        }
+    );
+    assert_eq!(p.values, vec![CellValue::Bool(false); 2]);
+    d.edit(|c| c.input_mut(holes).unwrap().params[0].values[1] = CellValue::Bool(true));
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    d.pick("Holes", d.row("Holes", "Without"));
+    rel(d.volume(), AREA * 10.0);
+    d.pick("Holes", d.row("Holes", "With"));
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    // Configured once only.
+    let again = d.h.execute(
+        &mut d.d,
+        &ConfigureParameter {
+            element: d.el,
+            input: holes,
+            target: ParamTarget::FolderSuppressed {
+                folder,
+                features: Vec::new(),
+            },
+            name: None,
+        },
+    );
+    assert!(again.is_err());
+
+    d.run(&UnpackFolder {
+        element: d.el,
+        folder,
+    });
+    assert!(d.input("Holes").params.is_empty());
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
 }
