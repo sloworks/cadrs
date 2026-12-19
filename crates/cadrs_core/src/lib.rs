@@ -66,6 +66,7 @@ pub mod plane;
 pub mod popup_toolbars;
 pub mod prebuild;
 pub mod preferences;
+pub mod product_package;
 pub mod properties;
 pub mod property_values;
 pub mod rebuild;

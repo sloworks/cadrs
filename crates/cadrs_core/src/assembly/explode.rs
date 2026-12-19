@@ -190,13 +190,15 @@ pub fn trails(
         .collect()
 }
 
-/// The motions behind [`trails`]: for each step and instance, the moves (assembly coordinates,
+/// The motions behind [`trails`]: for each step and instance (not a suppressed one), the moves (assembly coordinates,
 /// from where the instance is assembled) at the points of its trail.
 pub fn trail_motions(asm: &Assembly, view: &ExplodedView, t: f64) -> Vec<(InstanceId, Vec<Pose>)> {
     let mut out = Vec::new();
+    // A suppressed instance isn't shown, so it draws no trail (its row may suppress it).
     let mut moved: Vec<(InstanceId, Pose)> = asm
         .instances
         .iter()
+        .filter(|i| !i.suppressed)
         .map(|i| (i.id, Pose::IDENTITY))
         .collect();
     let fr = step_fractions(view.steps.len(), t);

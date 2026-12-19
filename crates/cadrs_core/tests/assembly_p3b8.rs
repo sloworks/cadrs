@@ -761,6 +761,12 @@ fn an_exploded_view_leaves_the_assembly_alone_and_its_steps_compose() {
     let t = explode::trails(&asm, &v, 1.0, |_| [0.0, 0.0, 0.0]);
     assert_eq!(t.len(), 4);
     assert_eq!(t[3].len(), 17);
+    // A suppressed instance (by a configuration's row, say) draws no trail.
+    let mut off = asm.clone();
+    off.instance_mut(ss::BASE).unwrap().suppressed = true;
+    let kept = explode::trail_motions(&off, &v, 1.0);
+    assert!(kept.iter().all(|(i, _)| *i != ss::BASE));
+    assert_eq!(kept.len(), 4 - 2);
     // Delete and undo.
     h.execute(
         &mut doc,

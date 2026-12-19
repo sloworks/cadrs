@@ -116,12 +116,17 @@ pub fn run(p: &Prebuild) -> u8 {
         .map(|e| e.name.clone())
         .unwrap_or_default();
     println!("Pre-building \"{name}\" into {}", p.out.display());
+    let config = doc
+        .element(element)
+        .map(|e| e.configuration.clone())
+        .unwrap_or_default();
     let result = cadrs_core::prebuild::write_all(
         &doc,
         element,
         &spec,
         p.max,
-        &|_| true,
+        // A combination the configuration's rules refuse is not built.
+        &|v| config.rule_problem(v).is_none(),
         &p.out,
         &mut |n, total, o| {
             println!(

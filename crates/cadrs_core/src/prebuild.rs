@@ -3,7 +3,8 @@
 //! web page can show the picked combination with no CAD on its server.
 //!
 //! - **Combinations** ([`Choices`], [`combinations`]): every List row × each Checkbox on and off
-//!   × the values given for each Value input (its default when none are given), in input
+//!   × the values given for each Value input (else its allowed values, each number of a
+//!   whole-number range, or its default), in input
 //!   order, or an explicit list ([`Spec::combinations`]). An `allowed` filter drops the
 //!   combinations a product's rules forbid.
 //! - **One combination** ([`build_one`]): the tab is switched to it as the Configuration panel
@@ -94,13 +95,17 @@ pub fn choices(cfg: &Configuration, spec: &Spec) -> Vec<Choices> {
                 options: vec![InputValue::Checked(false), InputValue::Checked(true)],
                 labels: vec!["off".into(), "on".into()],
             },
-            InputKind::Value { kind, default } => {
+            InputKind::Value {
+                kind,
+                default,
+                limits,
+            } => {
                 let xs = spec
                     .values
                     .get(&input.name)
                     .filter(|v| !v.is_empty())
                     .cloned()
-                    .unwrap_or_else(|| vec![*default]);
+                    .unwrap_or_else(|| crate::product_package::value_choices(limits, *default));
                 let unit = match kind {
                     ValueKind::Length => " mm",
                     ValueKind::Angle => "°",
@@ -328,6 +333,7 @@ pub fn export_items(
                 source: (element, p.id),
                 source_name: name,
                 color: Some(crate::appearance::part_appearance(p, el.part_props())),
+                id: Some(crate::product_package::part_key(p.id)),
             });
         }
     }
@@ -362,6 +368,7 @@ pub fn export_items(
             source: (o.element, o.part),
             source_name: name,
             color,
+            id: Some(o.id.to_string()),
         });
     }
     Ok(out)

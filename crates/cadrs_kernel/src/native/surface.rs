@@ -51,6 +51,8 @@ pub enum Surface {
     /// A rolling ball's surface between two faces: u along its centre's curve, v ∈ [0, 1] round
     /// each section from the first face to the second.
     RollingBall(Arc<super::rolling::RollingBall>),
+    /// A sheet of a moving body's sweep: u along what makes it, v the motion's parameter.
+    Swept(Arc<super::sweep_sheet::Swept>),
 }
 
 /// Point and derivatives: S, Su, Sv, Suu, Suv, Svv.
@@ -65,12 +67,13 @@ const MIN_STEP: f64 = 1e-4;
 /// Squared distances (mm²) closer than this are a tie.
 const TIE: f64 = 1e-24;
 
-/// The surface a kept grid ([`Surface::grid_points`]) is of: a B-spline surface, or an extrusion
-/// of a B-spline curve along a direction.
+/// The surface a kept grid ([`Surface::grid_points`]) is of: a B-spline surface, an extrusion
+/// of a B-spline curve along a direction, or a sweep's sheet.
 #[derive(Clone)]
 enum GridOf {
     Nurbs(Weak<NurbsSurface>),
     Extrusion(Weak<NurbsCurve>, V3),
+    Swept(Weak<super::sweep_sheet::Swept>),
 }
 
 /// [`GridOf`] as a hash key: the kind, the address (the `Weak` held keeps it), the direction.
@@ -126,6 +129,7 @@ impl GridOf {
         match self {
             GridOf::Nurbs(w) => (0, w.as_ptr() as usize, [0; 3]),
             GridOf::Extrusion(w, d) => (1, w.as_ptr() as usize, d.map(f64::to_bits).into()),
+            GridOf::Swept(w) => (2, w.as_ptr() as usize, [0; 3]),
         }
     }
 
@@ -133,6 +137,7 @@ impl GridOf {
         match (self, other) {
             (GridOf::Nurbs(a), GridOf::Nurbs(b)) => Weak::ptr_eq(a, b),
             (GridOf::Extrusion(a, d), GridOf::Extrusion(b, e)) => Weak::ptr_eq(a, b) && d == e,
+            (GridOf::Swept(a), GridOf::Swept(b)) => Weak::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -167,7 +172,7 @@ impl Surface {
     /// Whether u closes with period 2π.
     pub fn u_periodic(&self) -> bool {
         match self {
-            Surface::Plane { .. } | Surface::Nurbs(_) => false,
+            Surface::Plane { .. } | Surface::Nurbs(_) | Surface::Swept(_) => false,
             Surface::Extrusion { c, .. } => c.is_periodic(),
             Surface::Cylinder { .. }
             | Surface::Cone { .. }
@@ -208,6 +213,7 @@ impl Surface {
             // derivatives' first, the same sums.)
             Surface::Extrusion { c, d } => c.point(u) + d * v,
             Surface::RollingBall(b) => b.point(u, v),
+            Surface::Swept(w) => w.point(u, v),
             Surface::Revolution { f, m } => {
                 let l = f.local(&m.point(v));
                 let (s, c) = u.sin_cos();
@@ -242,6 +248,9 @@ impl Surface {
         if let Surface::Extrusion { c, d } = self {
             let (p, t) = c.d1(u);
             return (p + d * v, t, *d);
+        }
+        if let Surface::Swept(w) = self {
+            return w.d1(u, v);
         }
         let d = self.d2(u, v);
         (P3::from(d[0]), d[1], d[2])
@@ -340,6 +349,7 @@ impl Surface {
             }
             Surface::Nurbs(n) => n.ders2(u, v),
             Surface::RollingBall(b) => b.d2(u, v),
+            Surface::Swept(w) => w.d2(u, v),
         }
     }
 
@@ -347,6 +357,14 @@ impl Surface {
     pub fn normal(&self, u: f64, v: f64) -> V3 {
         if let Surface::RollingBall(b) = self {
             return b.normal(u, v);
+        }
+        if let Surface::Swept(w) = self {
+            let (_, su, sv) = w.d1(u, v);
+            let n = su.cross(&sv);
+            let l = n.norm();
+            if l > NO_NORMAL {
+                return n / l;
+            }
         }
         let d = self.d2(u, v);
         let n = d[1].cross(&d[2]);
@@ -504,7 +522,28 @@ impl Surface {
                 (u, v)
             }
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
+            // A screw's sheet unhinted: Newton from the foot its screw puts nearest (a grid
+            // over the whole sheet is turns apart on a screw of many).
+            Surface::Nurbs(ns) if hint.is_none() && ns.screw.is_some() => {
+                // (From each of its nearest few: the screw folds a sheet so close on itself
+                // that a seed on its seam can lie a hair off the point in another basin.)
+                let mut best: Option<(f64, (f64, f64))> = None;
+                for seed in screw_seeds(ns, p) {
+                    let uv = self.project_newton(p, Some(seed));
+                    let d = (self.eval(uv.0, uv.1) - p).norm();
+                    if best.is_none_or(|b| d < b.0) {
+                        best = Some((d, uv));
+                    }
+                    if d <= tol::ROUNDOFF * (1.0 + p.coords.norm()) {
+                        break;
+                    }
+                }
+                best.map_or_else(|| self.project_newton(p, None), |b| b.1)
+            }
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
+            Surface::Swept(w) => w
+                .foot(p, hint)
+                .unwrap_or_else(|| self.project_newton(p, hint)),
             Surface::RollingBall(b) => b.project(p, hint),
         }
     }
@@ -939,6 +978,7 @@ impl Surface {
                 c: Curve::Nurbs(c),
                 d,
             } => GridOf::Extrusion(Arc::downgrade(c), *d),
+            Surface::Swept(w) => GridOf::Swept(Arc::downgrade(w)),
             _ => return compute(),
         };
         /// The grids kept per thread.
@@ -1025,8 +1065,12 @@ impl Surface {
                 return bb;
             }
             Surface::Revolution { f, m } => {
+                // The meridian's piece in the frame: a box of it, the radii and angles about the
+                // axis it spans; turned through u, an annular sector of those radii, its angles
+                // u's plus the piece's own (the whole ring where the piece's box reaches the
+                // axis or the sector closes).
                 let mb = super::boolean::curve_bbox(m, v.0, v.1);
-                let (mut rho, mut h) = (0.0f64, (f64::MAX, f64::MIN));
+                let (mut lo, mut hi) = (V3::repeat(f64::MAX), V3::repeat(f64::MIN));
                 for i in 0..8 {
                     let c = P3::new(
                         if i & 1 == 0 { mb.min.x } else { mb.max.x },
@@ -1034,17 +1078,58 @@ impl Surface {
                         if i & 4 == 0 { mb.min.z } else { mb.max.z },
                     );
                     let l = f.local(&c);
-                    rho = rho.max((l.x * l.x + l.y * l.y).sqrt());
-                    h = (h.0.min(l.z), h.1.max(l.z));
+                    lo = lo.inf(&l);
+                    hi = hi.sup(&l);
                 }
-                for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                    for z in [h.0, h.1] {
-                        bb.add(&(f.o + f.x * (a * rho) + f.y * (b * rho) + f.z * z));
+                let corners = [(lo.x, lo.y), (lo.x, hi.y), (hi.x, lo.y), (hi.x, hi.y)];
+                let rho = corners.iter().map(|c| c.0.hypot(c.1)).fold(0.0, f64::max);
+                let off_axis = lo.x > 0.0 || hi.x < 0.0 || lo.y > 0.0 || hi.y < 0.0;
+                // (Rounding of the frame's turn and the corners' angles.)
+                let grow = tol::ROUNDOFF * (1.0 + rho + lo.z.abs().max(hi.z.abs()));
+                let sector = off_axis.then(|| {
+                    let mid = (0.5 * (lo.y + hi.y)).atan2(0.5 * (lo.x + hi.x));
+                    let near = |a: f64| mid + (a - mid + PI).rem_euclid(TAU) - PI;
+                    let angles = corners.map(|c| near(c.1.atan2(c.0)));
+                    let a0 = u.0.min(u.1) + angles.iter().copied().fold(f64::MAX, f64::min);
+                    let a1 = u.0.max(u.1) + angles.iter().copied().fold(f64::MIN, f64::max);
+                    (a0, a1)
+                });
+                let (x, y) = match sector {
+                    Some((a0, a1)) if a1 - a0 < TAU => {
+                        let dx = lo.x.max(-hi.x).max(0.0);
+                        let dy = lo.y.max(-hi.y).max(0.0);
+                        let rmin = dx.hypot(dy);
+                        let mut x = (f64::MAX, f64::MIN);
+                        let mut y = (f64::MAX, f64::MIN);
+                        let mut add = |r: f64, a: f64| {
+                            let (sn, cs) = a.sin_cos();
+                            x = (x.0.min(r * cs), x.1.max(r * cs));
+                            y = (y.0.min(r * sn), y.1.max(r * sn));
+                        };
+                        for a in [a0, a1] {
+                            add(rmin, a);
+                            add(rho, a);
+                        }
+                        let mut k = (a0 / std::f64::consts::FRAC_PI_2).ceil();
+                        while k * std::f64::consts::FRAC_PI_2 < a1 {
+                            add(rho, k * std::f64::consts::FRAC_PI_2);
+                            k += 1.0;
+                        }
+                        ((x.0 - grow, x.1 + grow), (y.0 - grow, y.1 + grow))
+                    }
+                    _ => ((-rho - grow, rho + grow), (-rho - grow, rho + grow)),
+                };
+                for a in [x.0, x.1] {
+                    for b in [y.0, y.1] {
+                        for z in [lo.z - grow, hi.z + grow] {
+                            bb.add(&(f.o + f.x * a + f.y * b + f.z * z));
+                        }
                     }
                 }
                 return bb;
             }
             Surface::RollingBall(b) => return b.bbox(u),
+            Surface::Swept(w) => return w.bbox(u, v),
             _ => {}
         }
         // Bounds on |S_uu| and |S_vv| over the rectangle.
@@ -1207,6 +1292,7 @@ impl Surface {
             }
             Surface::Nurbs(n) => (**n).clone(),
             Surface::RollingBall(b) => b.spline(u, v),
+            Surface::Swept(w) => w.spline(u, v),
         }
     }
 
@@ -1230,6 +1316,7 @@ impl Surface {
             ),
             Surface::Cylinder { .. } | Surface::Cone { .. } => ((0.0, TAU), open),
             Surface::RollingBall(b) => b.param_box(),
+            Surface::Swept(w) => w.param_box(),
         }
     }
 
@@ -1348,7 +1435,7 @@ impl Surface {
                 Surface::RollingBall(Arc::new(b.transformed(m)))
             }
             // (Under an uneven map no ball's: its B-spline, mapped.)
-            Surface::RollingBall(_) => self.as_spline(None).transformed(m),
+            Surface::RollingBall(_) | Surface::Swept(_) => self.as_spline(None).transformed(m),
         }
     }
 
@@ -1361,6 +1448,7 @@ impl Surface {
                 | Surface::Extrusion { .. }
                 | Surface::Revolution { .. }
                 | Surface::RollingBall(_)
+                | Surface::Swept(_)
         )
     }
 
@@ -1369,7 +1457,10 @@ impl Surface {
     pub fn is_sampled(&self) -> bool {
         matches!(
             self,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::RollingBall(_)
+                | Surface::Swept(_)
         )
     }
 
@@ -1377,7 +1468,7 @@ impl Surface {
     /// itself, but a rolling ball's surface as its B-spline there.
     pub fn as_spline(&self, uv: Option<((f64, f64), (f64, f64))>) -> Surface {
         match self {
-            Surface::RollingBall(_) => {
+            Surface::RollingBall(_) | Surface::Swept(_) => {
                 let (u, v) = uv.unwrap_or_else(|| self.param_box());
                 Surface::Nurbs(Arc::new(self.to_nurbs(u, v)))
             }
@@ -2248,4 +2339,79 @@ mod tests {
             }
         }
     }
+}
+
+/// Where on a screw's sheet ([`super::nurbs::ScrewSheet`]) `p` may lie nearest, roughly: the
+/// sheet is its first curve screwed, a point of that curve turned φ about the axis rising
+/// `lift`·φ, so a point of the curve reaches `p`'s angle about the axis at turns 2π apart, and of
+/// those the one at `p`'s height (or nearest it) is the candidate. Over points along the curve,
+/// the four candidates nearer `p` than their neighbours, nearest first, each with its neighbours,
+/// as `(u, v)`. Empty for a sheet that does not turn.
+fn screw_seeds(ns: &super::nurbs::NurbsSurface, p: &P3) -> Vec<(f64, f64)> {
+    let Some(w) = ns.screw else {
+        return Vec::new();
+    };
+    if !(w.rate.abs() > tol::ANGULAR) {
+        return Vec::new();
+    }
+    let z = w.z.normalize();
+    let e1 = any_perpendicular(&z).normalize();
+    let e2 = z.cross(&e1);
+    let ((u0, u1), (v0, v1)) = ns.range();
+    let polar = |q: &P3| {
+        let d = q - w.o;
+        (d.dot(&e2).atan2(d.dot(&e1)), d.dot(&z))
+    };
+    let (tp, hp) = polar(p);
+    let spans = ns.ku.windows(2).filter(|k| k[1] > k[0]).count();
+    let m = (32 * spans).max(64);
+    let mut row: Vec<(f64, (f64, f64))> = Vec::with_capacity(m + 1);
+    for i in 0..=m {
+        let u = u0 + (u1 - u0) * i as f64 / m as f64;
+        let (tq, hq) = polar(&ns.point(u, v0));
+        // φ = tp − tq + 2πk; with a lift, the k at p's height, else each k across the range.
+        let base = tp - tq;
+        let ks: Vec<f64> = if w.lift.abs() > tol::DEGENERATE {
+            let k = (((hp - hq) / w.lift - base) / TAU).round();
+            vec![k - 1.0, k, k + 1.0]
+        } else {
+            let turn = w.rate * (v1 - v0);
+            let (lo, hi) = (turn.min(0.0), turn.max(0.0));
+            let (k0, k1) = (((lo - base) / TAU).floor(), ((hi - base) / TAU).ceil());
+            (0..=((k1 - k0) as usize).min(64))
+                .map(|j| k0 + j as f64)
+                .collect()
+        };
+        let mut here: Option<(f64, (f64, f64))> = None;
+        for k in ks {
+            let v = (v0 + (base + TAU * k) / w.rate).clamp(v0, v1);
+            let d = (ns.point(u, v) - p).norm_squared();
+            if here.is_none_or(|b| d < b.0) {
+                here = Some((d, (u, v)));
+            }
+        }
+        row.extend(here);
+    }
+    // The row's local minima, nearest first, each with its neighbours after it (the foot can lie
+    // nearer a neighbour's basin than its own: the screw folds the sheet past the samples).
+    let n = row.len();
+    let mut minima: Vec<usize> = (0..n)
+        .filter(|&i| {
+            let d = row[i].0;
+            (i == 0 || row[i - 1].0 >= d) && (i + 1 == n || row[i + 1].0 >= d)
+        })
+        .collect();
+    minima.sort_by(|&a, &b| row[a].0.total_cmp(&row[b].0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for i in minima.into_iter().take(4) {
+        for j in [Some(i), i.checked_sub(1), (i + 1 < n).then_some(i + 1)]
+            .into_iter()
+            .flatten()
+        {
+            if !out.contains(&row[j].1) {
+                out.push(row[j].1);
+            }
+        }
+    }
+    out
 }

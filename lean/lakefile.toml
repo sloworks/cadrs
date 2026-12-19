@@ -1,0 +1,24 @@
+name = "sweep"
+version = "0.1.0"
+defaultTargets = ["Sweep", "BRep"]
+
+[leanOptions]
+autoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "Sweep"
+
+[[lean_lib]]
+name = "BRep"
+
+[[lean_lib]]
+name = "ComparatorChallenges"
+
+[[lean_exe]]
+name = "vectors"
+root = "Vectors"

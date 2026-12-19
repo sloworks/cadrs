@@ -1079,6 +1079,8 @@ pub struct PartCache {
     pub sketch3d: Vec<(FeatureId, Vec<cadrs_core::sketch3d::Sketch3dCurve>)>,
     /// Whether the connectors are shown (K), so they can be picked.
     pub connectors_shown: bool,
+    /// The connectors hidden one by one (their rows' Hide, H; #939): not drawn or picked.
+    pub hidden_connectors: HashSet<FeatureId>,
     /// Whether the origin is hidden (Preferences › Interface › Origin), so it isn't picked in
     /// the view.
     pub origin_hidden: bool,
@@ -2805,13 +2807,15 @@ fn update_part_cache(
             cache.key = None;
         }
     }
-    if let Some((id, f, o, a)) = &cache.key
-        && *id == el.id
-        && f.as_slice() == features
-        && *o == *over
-        && *a == active
-        && !visibility_changed
-    {
+    let same_build = cache.key.as_ref().is_some_and(|(id, f, o, a)| {
+        *id == el.id && f.as_slice() == features && *o == *over && *a == active
+    });
+    // A sketch, Plane or curve only shown or hidden: what is built stands (a rebuild still
+    // running goes on, its result taken in the next frame), and only what is shown is worked
+    // out again below.
+    let only_visibility =
+        same_build && visibility_changed && (!cache.rebuilding || cache.pending.is_some());
+    if same_build && !visibility_changed {
         // A rebuild still running: take its result when it is done.
         let mut again = false;
         if cache.pending.is_some()
@@ -2873,114 +2877,116 @@ fn update_part_cache(
         el.active_features()
     };
     let effective = effective_features(&built, &over);
-    // What the rebuilds asked for before are shown now if they are done (the older first): a
-    // drag asks for one every frame, and they were only taken in a frame that asked for
-    // nothing new, so the preview stood still until the pointer paused.
-    for superseded in [true, false] {
-        let slot = if superseded {
-            &mut cache.superseded
+    if !only_visibility {
+        // What the rebuilds asked for before are shown now if they are done (the older first): a
+        // drag asks for one every frame, and they were only taken in a frame that asked for
+        // nothing new, so the preview stood still until the pointer paused.
+        for superseded in [true, false] {
+            let slot = if superseded {
+                &mut cache.superseded
+            } else {
+                &mut cache.pending
+            };
+            let Some(p) = slot.as_mut().filter(|p| p.element == el.id) else {
+                continue;
+            };
+            let requested = p.requested;
+            let Some(build) = p.rebuild.poll() else {
+                continue;
+            };
+            *slot = None;
+            log_rebuild("taken before the next", requested, &build);
+            // (One stopped early has only the parts as far as it got.)
+            if !build.stopped {
+                log.0.push((features.len(), build.computed, build.elapsed));
+                cache.apply(
+                    &build,
+                    stage_feature(&features, &over),
+                    over.staged.is_some(),
+                    over.over_result,
+                );
+            }
+        }
+        // Rebuild on the kernel thread; wait a little so quick rebuilds show in this frame.
+        // Restored from the session snapshot of these features when the session doesn't have them
+        // (a document opened again), and snapshotted afterwards.
+        // The rebuild running now stops before the next feature it would compute (one at most; a
+        // queued one is cancelled): the features it got through stay cached for this one, and its
+        // result shows before this one's only if it was already on its last feature.
+        if let Some(old) = cache.pending.take()
+            && old.element == el.id
+            && cache.superseded.is_none()
+        {
+            old.rebuild.stop();
+            cache.superseded = Some(old);
+        }
+        // (One copy of the list, for the rebuild and the keys of its rows.)
+        let shared: std::sync::Arc<[Feature]> = effective.as_slice().into();
+        let requested = web_time::Instant::now();
+        // A live drag doesn't hold the frame for its rebuild: the preview follows when it's done.
+        let dragging = over.extrude.is_some() || over.revolve.is_some() || over.applied.is_some();
+        // Generated gears built exactly (seconds): their Fast preview built first (milliseconds,
+        // the kernel thread taking the jobs in turn) and shown while the exact members are made.
+        // (Both stay cached: an edit elsewhere costs neither again.)
+        if !dragging {
+            let fast = fast_gears(&effective);
+            if fast != effective {
+                if let Some(old) = cache.superseded.take() {
+                    old.rebuild.stop();
+                }
+                let fast_shared: std::sync::Arc<[Feature]> = fast.as_slice().into();
+                cache.superseded = Some(PendingRebuild {
+                    element: el.id,
+                    rebuild: cadrs_core::rebuild::request(fast.clone()),
+                    order: fast.iter().map(|f| (f.id, f.is_part_feature())).collect(),
+                    keys: rebuild_keys(fast_shared),
+                    requested,
+                });
+            }
+        }
+        let mut rebuild = cadrs_core::rebuild::request_persisted_shared(shared.clone());
+        let wait = if dragging {
+            budget.0.map(|_| std::time::Duration::ZERO)
         } else {
-            &mut cache.pending
+            budget.0
         };
-        let Some(p) = slot.as_mut().filter(|p| p.element == el.id) else {
-            continue;
-        };
-        let requested = p.requested;
-        let Some(build) = p.rebuild.poll() else {
-            continue;
-        };
-        *slot = None;
-        log_rebuild("taken before the next", requested, &build);
-        // (One stopped early has only the parts as far as it got.)
-        if !build.stopped {
-            log.0.push((features.len(), build.computed, build.elapsed));
-            cache.apply(
-                &build,
-                stage_feature(&features, &over),
-                over.staged.is_some(),
-                over.over_result,
-            );
-        }
-    }
-    // Rebuild on the kernel thread; wait a little so quick rebuilds show in this frame.
-    // Restored from the session snapshot of these features when the session doesn't have them
-    // (a document opened again), and snapshotted afterwards.
-    // The rebuild running now stops before the next feature it would compute (one at most; a
-    // queued one is cancelled): the features it got through stay cached for this one, and its
-    // result shows before this one's only if it was already on its last feature.
-    if let Some(old) = cache.pending.take()
-        && old.element == el.id
-        && cache.superseded.is_none()
-    {
-        old.rebuild.stop();
-        cache.superseded = Some(old);
-    }
-    // (One copy of the list, for the rebuild and the keys of its rows.)
-    let shared: std::sync::Arc<[Feature]> = effective.as_slice().into();
-    let requested = web_time::Instant::now();
-    // A live drag doesn't hold the frame for its rebuild: the preview follows when it's done.
-    let dragging = over.extrude.is_some() || over.revolve.is_some() || over.applied.is_some();
-    // Generated gears built exactly (seconds): their Fast preview built first (milliseconds,
-    // the kernel thread taking the jobs in turn) and shown while the exact members are made.
-    // (Both stay cached: an edit elsewhere costs neither again.)
-    if !dragging {
-        let fast = fast_gears(&effective);
-        if fast != effective {
-            if let Some(old) = cache.superseded.take() {
-                old.rebuild.stop();
+        match rebuild.wait(wait) {
+            Some(build) => {
+                log_rebuild("in the frame", requested, &build);
+                log.0.push((features.len(), build.computed, build.elapsed));
+                if cache.key.as_ref().is_some_and(|(id, ..)| *id != el.id) {
+                    cache.parts.clear();
+                }
+                cache.apply(
+                    &build,
+                    stage_feature(&features, &over),
+                    over.staged.is_some(),
+                    over.over_result,
+                );
+                cache.pending = None;
+                cache.superseded = None;
             }
-            let fast_shared: std::sync::Arc<[Feature]> = fast.as_slice().into();
-            cache.superseded = Some(PendingRebuild {
-                element: el.id,
-                rebuild: cadrs_core::rebuild::request(fast.clone()),
-                order: fast.iter().map(|f| (f.id, f.is_part_feature())).collect(),
-                keys: rebuild_keys(fast_shared),
-                requested,
-            });
-        }
-    }
-    let mut rebuild = cadrs_core::rebuild::request_persisted_shared(shared.clone());
-    let wait = if dragging {
-        budget.0.map(|_| std::time::Duration::ZERO)
-    } else {
-        budget.0
-    };
-    match rebuild.wait(wait) {
-        Some(build) => {
-            log_rebuild("in the frame", requested, &build);
-            log.0.push((features.len(), build.computed, build.elapsed));
-            if cache.key.as_ref().is_some_and(|(id, ..)| *id != el.id) {
-                cache.parts.clear();
+            None => {
+                if cache.key.as_ref().is_some_and(|(id, ..)| *id != el.id) {
+                    // Another Part Studio's parts must not stay on screen.
+                    cache.parts.clear();
+                    cache.errors.clear();
+                    cache.warnings.clear();
+                    cache.missing.clear();
+                    cache.generation += 1;
+                }
+                cache.rebuilding = true;
+                cache.pending = Some(PendingRebuild {
+                    element: el.id,
+                    rebuild,
+                    order: effective
+                        .iter()
+                        .map(|f| (f.id, f.is_part_feature()))
+                        .collect(),
+                    keys: rebuild_keys(shared),
+                    requested,
+                });
             }
-            cache.apply(
-                &build,
-                stage_feature(&features, &over),
-                over.staged.is_some(),
-                over.over_result,
-            );
-            cache.pending = None;
-            cache.superseded = None;
-        }
-        None => {
-            if cache.key.as_ref().is_some_and(|(id, ..)| *id != el.id) {
-                // Another Part Studio's parts must not stay on screen.
-                cache.parts.clear();
-                cache.errors.clear();
-                cache.warnings.clear();
-                cache.missing.clear();
-                cache.generation += 1;
-            }
-            cache.rebuilding = true;
-            cache.pending = Some(PendingRebuild {
-                element: el.id,
-                rebuild,
-                order: effective
-                    .iter()
-                    .map(|f| (f.id, f.is_part_feature()))
-                    .collect(),
-                keys: rebuild_keys(shared),
-                requested,
-            });
         }
     }
     // P3G.4, #616: the last rebuild's derived sketches come after the list's, and a sketch a
@@ -5218,20 +5224,20 @@ fn draw_part_edges(
     view: Res<ViewportView>,
     highlight: Res<PlaneHighlight>,
     selection: Res<Selection>,
-    (mut preview_edges, mut change_edges, mut edges, mut free_edges): (
+    (mut g_preview_edges, mut g_change_edges, mut g_edges, mut g_free_edges): (
         Gizmos<PreviewEdgeGizmos>,
         Gizmos<ChangeEdgeGizmos>,
         Gizmos<PartEdgeGizmos>,
         Gizmos<FreeEdgeGizmos>,
     ),
-    mut hover: Gizmos<FaceHoverGizmos>,
-    (mut highlight_edges, mut outline_edges): (
+    mut g_hover: Gizmos<FaceHoverGizmos>,
+    (mut g_highlight_edges, mut g_outline_edges): (
         Gizmos<EdgeHighlightGizmos>,
         Gizmos<PartOutlineGizmos>,
     ),
-    mut reference_edges: Gizmos<ReferenceEdgeGizmos>,
+    mut g_reference_edges: Gizmos<ReferenceEdgeGizmos>,
     dialog: Option<Res<crate::extrude::ExtrudeSession>>,
-    mut vertices: Gizmos<VertexGizmos>,
+    mut g_vertices: Gizmos<VertexGizmos>,
     (failed, ghosts, analysis, edges_only): (
         Res<FailedReferences>,
         Res<PartGhosts>,
@@ -5248,13 +5254,14 @@ fn draw_part_edges(
         MessageWriter<bevy::window::RequestRedraw>,
         Res<crate::viewport::ViewportRect>,
     ),
-    (section, mut retained, mut gizmo_assets, gizmo_store, mut commands, batches): (
+    (section, mut retained, mut gizmo_assets, gizmo_store, mut commands, batches, mut immediate): (
         Res<crate::section_view::SectionClip>,
         ResMut<RetainedEdges>,
         ResMut<Assets<GizmoAsset>>,
         Res<GizmoConfigStore>,
         Commands,
         Option<Res<crate::part_batches::PartBatches>>,
+        Local<ImmediateEdges>,
     ),
 ) {
     // The parts drawn in batches have their edges drawn with them, on the graphics card
@@ -5301,9 +5308,10 @@ fn draw_part_edges(
     } else {
         Color::srgb_u8(0x14, 0x14, 0x14)
     };
-    // Nothing to do when nothing it draws from changed and the frame before drew only the
-    // retained lines (the immediate ones go each frame): looking at every part each frame cost a
-    // Part Studio of hundreds of parts a tenth of its frame.
+    // Nothing to work out when nothing it draws from changed: the retained lines stay, and the
+    // immediate ones (which go each frame) are drawn again as they were. Looking at every part
+    // each frame cost a Part Studio of hundreds of parts a tenth of its frame, and with a face
+    // selected a big model most of its frame (issue 889).
     let changed = cache.is_changed()
         || over.is_changed()
         || view.is_changed()
@@ -5324,9 +5332,41 @@ fn draw_part_edges(
         || rect.is_changed()
         || last.edge_color != Some(edge_color)
         || last.batches != (gpu_edges.is_some(), batch_version);
-    if !changed && !last.immediate && turning == last.turning && moving == last.moving {
+    if !changed && turning == last.turning && moving == last.moving {
+        if last.immediate {
+            let im = &*immediate;
+            im.draw(
+                (
+                    &mut g_preview_edges,
+                    &mut g_change_edges,
+                    &mut g_edges,
+                    &mut g_free_edges,
+                ),
+                &mut g_hover,
+                (
+                    &mut g_highlight_edges,
+                    &mut g_outline_edges,
+                    &mut g_reference_edges,
+                ),
+                &mut g_vertices,
+            );
+        }
         return;
     }
+    // The immediate lines are made again below, into lists drawn at the end and kept: emptied
+    // first (their room kept), or each change's lines drew on with the last ones', a dragged
+    // preview's edges at every depth it passed and another tab's outlines in this one.
+    let ImmediateEdges {
+        mut preview_edges,
+        mut change_edges,
+        mut edges,
+        mut free_edges,
+        mut hover,
+        mut highlight_edges,
+        mut outline_edges,
+        mut reference_edges,
+        mut vertices,
+    } = std::mem::take(&mut *immediate).emptied();
     *last = LastEdges {
         immediate: false,
         dialog: dialog.is_some(),
@@ -5843,9 +5883,7 @@ fn draw_part_edges(
             // many times this size, its rings apart.)
             let px = v.scale / v.magnification(at).max(1e-3);
             for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
-                vertices
-                    .circle(Isometry3d::new(at, rot), r * px, color)
-                    .resolution(20);
+                vertices.push((Isometry3d::new(at, rot), r * px, color));
             }
         }
     }
@@ -5923,6 +5961,34 @@ fn draw_part_edges(
         gizmo_store.config::<FreeEdgeGizmos>().0,
         &mut gizmo_assets,
         &mut commands,
+    );
+    // The immediate lines: drawn now, and kept for the frames on which nothing changes.
+    *immediate = ImmediateEdges {
+        preview_edges,
+        change_edges,
+        edges,
+        free_edges,
+        hover,
+        highlight_edges,
+        outline_edges,
+        reference_edges,
+        vertices,
+    };
+    let im = &*immediate;
+    im.draw(
+        (
+            &mut g_preview_edges,
+            &mut g_change_edges,
+            &mut g_edges,
+            &mut g_free_edges,
+        ),
+        &mut g_hover,
+        (
+            &mut g_highlight_edges,
+            &mut g_outline_edges,
+            &mut g_reference_edges,
+        ),
+        &mut g_vertices,
     );
 }
 
@@ -6071,9 +6137,101 @@ fn strip_asset(
     }
 }
 
+/// Where [`strip`] draws: a gizmo group, or a list kept to draw again ([`ImmediateEdges`]).
+trait StripSink {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color);
+}
+
+impl<T: GizmoConfigGroup> StripSink for Gizmos<'_, '_, T> {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color) {
+        // (The gizmo buffer's own: `Gizmos` derefs to it.)
+        bevy::gizmos::gizmos::GizmoBuffer::linestrip(&mut **self, pts, color);
+    }
+}
+
+impl StripSink for Vec<(Vec<Vec3>, Color)> {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color) {
+        self.push((pts.into_iter().collect(), color));
+    }
+}
+
+/// The lines [`draw_part_edges`] draws each frame (hover, selection, moved and previewed
+/// parts), kept by gizmo group: a frame on which nothing they come from changed draws them again
+/// from here rather than going through the parts (issue 889: with a face selected, every frame
+/// went through every part of a big model).
+#[derive(Default)]
+struct ImmediateEdges {
+    preview_edges: Vec<(Vec<Vec3>, Color)>,
+    change_edges: Vec<(Vec<Vec3>, Color)>,
+    edges: Vec<(Vec<Vec3>, Color)>,
+    free_edges: Vec<(Vec<Vec3>, Color)>,
+    hover: Vec<(Vec<Vec3>, Color)>,
+    highlight_edges: Vec<(Vec<Vec3>, Color)>,
+    outline_edges: Vec<(Vec<Vec3>, Color)>,
+    reference_edges: Vec<(Vec<Vec3>, Color)>,
+    /// The vertex dots: where, how big, what colour.
+    vertices: Vec<(Isometry3d, f32, Color)>,
+}
+
+impl ImmediateEdges {
+    /// The same lists with no lines in them.
+    fn emptied(mut self) -> Self {
+        for list in [
+            &mut self.preview_edges,
+            &mut self.change_edges,
+            &mut self.edges,
+            &mut self.free_edges,
+            &mut self.hover,
+            &mut self.highlight_edges,
+            &mut self.outline_edges,
+            &mut self.reference_edges,
+        ] {
+            list.clear();
+        }
+        self.vertices.clear();
+        self
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn draw(
+        &self,
+        (preview_edges, change_edges, edges, free_edges): (
+            &mut Gizmos<PreviewEdgeGizmos>,
+            &mut Gizmos<ChangeEdgeGizmos>,
+            &mut Gizmos<PartEdgeGizmos>,
+            &mut Gizmos<FreeEdgeGizmos>,
+        ),
+        hover: &mut Gizmos<FaceHoverGizmos>,
+        (highlight_edges, outline_edges, reference_edges): (
+            &mut Gizmos<EdgeHighlightGizmos>,
+            &mut Gizmos<PartOutlineGizmos>,
+            &mut Gizmos<ReferenceEdgeGizmos>,
+        ),
+        vertices: &mut Gizmos<VertexGizmos>,
+    ) {
+        replay(preview_edges, &self.preview_edges);
+        replay(change_edges, &self.change_edges);
+        replay(edges, &self.edges);
+        replay(free_edges, &self.free_edges);
+        replay(hover, &self.hover);
+        replay(highlight_edges, &self.highlight_edges);
+        replay(outline_edges, &self.outline_edges);
+        replay(reference_edges, &self.reference_edges);
+        for (at, r, color) in &self.vertices {
+            vertices.circle(*at, *r, *color).resolution(20);
+        }
+    }
+}
+
+fn replay<T: GizmoConfigGroup>(g: &mut Gizmos<T>, lines: &[(Vec<Vec3>, Color)]) {
+    for (pts, color) in lines {
+        g.linestrip(pts.iter().copied(), *color);
+    }
+}
+
 /// Draws a polyline, cut by the section view's plane if there is one (P3E.3a).
-fn strip<T: GizmoConfigGroup>(
-    g: &mut Gizmos<T>,
+fn strip(
+    g: &mut impl StripSink,
     clip: Option<crate::section_view::Cut>,
     pts: impl IntoIterator<Item = Vec3>,
     color: Color,
@@ -8552,11 +8710,38 @@ mod tests {
         assert_eq!(edge_level(&v, huge), EDGE_LEVEL_MIN);
     }
 
-    /// A drag asks for a rebuild every frame: what the last one made shows before the next is
-    /// asked for, so the preview follows the drag (it stood still until the pointer paused).
-    #[test]
-    #[ignore = "flaky on CI's Linux runner: no drag rebuild lands within its 30 frames"]
-    fn a_drag_shows_its_rebuilds_while_it_goes_on() {
+    /// `regions` extruded `depth` mm.
+    fn box_at(
+        regions: &[cadrs_core::document::RegionRef],
+        depth: f64,
+    ) -> cadrs_core::ExtrudeFeature {
+        cadrs_core::ExtrudeFeature {
+            regions: regions.to_vec(),
+            depth,
+            depth_expr: format!("{depth} mm"),
+            ..Default::default()
+        }
+    }
+
+    /// The first part's height.
+    fn height(app: &App) -> Option<f64> {
+        app.world()
+            .resource::<PartCache>()
+            .parts
+            .first()
+            .and_then(|p| p.solid.bounds())
+            .map(|(lo, hi)| hi[2] - lo[2])
+    }
+
+    /// An app that keeps the part cache of a 40 × 20 box on Top, 10 mm high, built: with the
+    /// Part Studio, the box's sketch and extrude, and the regions extruded.
+    fn box_app() -> (
+        App,
+        cadrs_core::ElementId,
+        FeatureId,
+        FeatureId,
+        Vec<cadrs_core::document::RegionRef>,
+    ) {
         use cadrs_core::commands::{AddExtrude, AddSketch, EditSketch, SetExtrude};
         use cadrs_core::document::RegionRef;
         use cadrs_core::{Document, ExtrudeFeature};
@@ -8599,13 +8784,6 @@ mod tests {
             .iter()
             .map(|r| RegionRef::new(sk, r))
             .collect();
-        let box_at = |depth: f64| ExtrudeFeature {
-            regions: regions.clone(),
-            depth,
-            depth_expr: format!("{depth} mm"),
-            ..ExtrudeFeature::default()
-        };
-        let ten = box_at(10.0);
         doc.execute(&AddExtrude {
             element: el,
             feature: ex,
@@ -8615,46 +8793,145 @@ mod tests {
         doc.execute(&SetExtrude {
             element: el,
             feature: ex,
-            extrude: ten,
+            extrude: box_at(&regions, 10.0),
             label: "Depth".into(),
         })
         .unwrap();
         let mut app = App::new();
         app.insert_resource(doc)
             .init_resource::<PartOverride>()
-            .init_resource::<RebuildBudget>()
+            .insert_resource(RebuildBudget(None))
             .init_resource::<PartCache>()
             .init_resource::<InstanceLayer>()
             .init_resource::<crate::assembly::AssemblyParts>()
             .init_resource::<crate::scale_ui::RebuildLog>()
             .add_systems(Update, update_part_cache);
-        let height = |app: &App| {
-            app.world()
-                .resource::<PartCache>()
-                .parts
-                .first()
-                .and_then(|p| p.solid.bounds())
-                .map(|(lo, hi)| hi[2] - lo[2])
-        };
-        let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
-        for _ in 0..250 {
-            app.update();
-            if height(&app).is_some() {
-                break;
-            }
-            wait();
-        }
+        app.update();
         assert!((height(&app).unwrap() - 10.0).abs() < 1e-6);
+        (app, el, sk, ex, regions)
+    }
+
+    /// A sketch's eye shows or hides it at once, and nothing is rebuilt for it.
+    #[test]
+    fn showing_a_sketch_rebuilds_nothing() {
+        let (mut app, el, sk, ..) = box_app();
+        let rebuilds = |app: &App| {
+            app.world()
+                .resource::<crate::scale_ui::RebuildLog>()
+                .0
+                .len()
+        };
+        let before = rebuilds(&app);
+        for visible in [true, false] {
+            app.world_mut()
+                .resource_mut::<ActiveDocument>()
+                .execute(&cadrs_core::commands::SetSketchVisibility {
+                    element: el,
+                    sketch: sk,
+                    visible: Some(visible),
+                })
+                .unwrap();
+            app.update();
+            let cache = app.world().resource::<PartCache>();
+            assert_eq!(cache.hidden_sketches.contains(&sk), !visible);
+            assert_eq!(cache.sketch_curves.iter().any(|c| c.sketch == sk), visible);
+            assert!(cache.pending.is_none() && !cache.rebuilding);
+            assert_eq!(rebuilds(&app), before, "showing a sketch rebuilt the parts");
+        }
+    }
+
+    /// A drag asks for a rebuild every frame: what the last one made shows before the next is
+    /// asked for, so the preview follows the drag (it stood still until the pointer paused).
+    #[test]
+    #[ignore = "flaky on CI's Linux runner: no drag rebuild lands within its 30 frames"]
+    fn a_drag_shows_its_rebuilds_while_it_goes_on() {
+        let (mut app, _, _, ex, regions) = box_app();
+        // As in the app: a frame waits for a rebuild only a little.
+        app.insert_resource(RebuildBudget::default());
         // The arrow dragged up a millimetre a frame: every frame asks for a new depth.
         let mut seen = Vec::new();
         for i in 1..=30 {
             app.world_mut().resource_mut::<PartOverride>().extrude =
-                Some((ex, box_at(10.0 + i as f64)));
+                Some((ex, box_at(&regions, 10.0 + i as f64)));
             app.update();
             seen.extend(height(&app));
-            wait();
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let tallest = seen.iter().copied().fold(0.0, f64::max);
         assert!(tallest > 20.0, "the preview stood still: {seen:?}");
+    }
+
+    /// A hovered face's outline goes when another face is hovered: the kept lines of the frame
+    /// before were drawn on with the new ones (a dragged preview's edges at every depth it
+    /// passed, another tab's outlines in this one).
+    #[test]
+    fn a_hovered_faces_outline_goes_with_the_hover() {
+        use bevy::gizmos::{GizmoAsset, GizmoHandles};
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let part = extruded(circle, &[10.0]).remove(0);
+        let mut cache = PartCache::default();
+        cache.parts.set(vec![part.clone()]);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<GizmoAsset>()
+            .init_resource::<GizmoHandles>()
+            .gizmo_group::<PartEdgeGizmos>()
+            .gizmo_group::<PreviewEdgeGizmos>()
+            .gizmo_group::<ChangeEdgeGizmos>()
+            .gizmo_group::<FaceHoverGizmos>()
+            .gizmo_group::<EdgeHighlightGizmos>()
+            .gizmo_group::<PartOutlineGizmos>()
+            .gizmo_group::<ReferenceEdgeGizmos>()
+            .gizmo_group::<VertexGizmos>()
+            .gizmo_group::<FreeEdgeGizmos>()
+            .insert_resource(cache)
+            .init_resource::<PartOverride>()
+            .init_resource::<ViewportView>()
+            .init_resource::<PlaneHighlight>()
+            .init_resource::<Selection>()
+            .init_resource::<FailedReferences>()
+            .init_resource::<PartGhosts>()
+            .init_resource::<crate::analysis::ShadingAnalysis>()
+            .init_resource::<EdgesOnly>()
+            .init_resource::<HoverParts>()
+            .init_resource::<crate::viewport::ExtraHighlight>()
+            .add_message::<bevy::window::RequestRedraw>()
+            .init_resource::<crate::viewport::ViewportRect>()
+            .init_resource::<crate::section_view::SectionClip>()
+            .init_resource::<RetainedEdges>()
+            .add_systems(Update, draw_part_edges);
+        // The hover outline's points this frame, by their bits (NaN parts the strips).
+        let outline = |app: &mut App, pick: Pick| -> Vec<[u32; 3]> {
+            app.world_mut().resource_mut::<PlaneHighlight>().viewport = Some(pick);
+            app.update();
+            let w = app.world();
+            w.resource::<GizmoHandles>()
+                .handles()
+                .get(&std::any::TypeId::of::<FaceHoverGizmos>())
+                .cloned()
+                .flatten()
+                .and_then(|h| w.resource::<Assets<GizmoAsset>>().get(&h))
+                .map_or_else(Vec::new, |a| {
+                    let pts = &a.buffer().strip_positions;
+                    pts.iter().map(|p| p.to_array().map(f32::to_bits)).collect()
+                })
+        };
+        let faces: Vec<Pick> = part
+            .solid
+            .faces
+            .iter()
+            .map(|f| Pick::Face(part.id, f.name))
+            .collect();
+        assert!(faces.len() > 1);
+        let alone: Vec<Vec<[u32; 3]>> = faces.iter().map(|f| outline(&mut app, *f)).collect();
+        // Each face's outline as it was drawn first, again by itself after the others'.
+        for (f, first) in faces.iter().zip(&alone) {
+            assert!(!first.is_empty());
+            assert_eq!(&outline(&mut app, *f), first);
+        }
     }
 }
