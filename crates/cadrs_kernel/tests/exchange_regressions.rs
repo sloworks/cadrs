@@ -815,3 +815,23 @@ fn a_ball_cut_through_its_poles_reads_back_the_same_side() {
     let w = vol(&k, back[0]);
     assert!((w - u).abs() < 1e-6 * u, "read back {w}, written {u}");
 }
+
+/// A STEP file whose names are raw Windows-1252 bytes (as some Windows writers emit, file name
+/// included): the names read with their ä, ö, å, not as `�`.
+#[test]
+fn step_names_in_windows_1252_read_with_their_letters() {
+    let mut k = NativeKernel::new();
+    let b = block(&mut k);
+    let body = k.get(b).unwrap().as_ref().clone();
+    let text = String::from_utf8(step::write("Kääntö", &[(&body, "Kääntö")], &[])).unwrap();
+    let escaped = "K\\X2\\00E400E4\\X0\\nt\\X2\\00F6\\X0\\";
+    assert!(text.contains(escaped));
+    let bytes: Vec<u8> = text
+        .replace(escaped, "K\u{e4}\u{e4}nt\u{f6}")
+        .chars()
+        .map(|c| u8::try_from(u32::from(c)).unwrap())
+        .collect();
+    let m = step::read(&bytes).unwrap();
+    assert_eq!(m.name, "Kääntö");
+    assert_eq!(m.parts[0].name, "Kääntö");
+}

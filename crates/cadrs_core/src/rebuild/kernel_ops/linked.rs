@@ -201,8 +201,7 @@ impl Rebuilder {
                         .iter()
                         .map(|(body, _)| self.kernel.faces(*body).map(|f| f.len()).unwrap_or(0))
                         .collect();
-                    let occurrences =
-                        crate::import::step_occurrences(&String::from_utf8_lossy(bytes));
+                    let occurrences = crate::import::step_occurrences(bytes);
                     let names = crate::import::assign_names(&counts, &occurrences, &x.stem());
                     for ((_, name), original) in bodies.iter_mut().zip(names) {
                         *name = original;

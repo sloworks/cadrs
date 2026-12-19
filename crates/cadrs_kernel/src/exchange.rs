@@ -18,6 +18,89 @@ use nalgebra::{Point3, Vector3};
 use crate::native::tol;
 use crate::{BodyId, Motion, TriMesh};
 
+/// Decodes a STEP string's contents (between the quotes, `''` already undoubled): `\\`,
+/// `\X2\hhhh…\X0\`, `\X4\hhhhhhhh…\X0\`, `\X\hh` and `\S\c` escapes, `\Px\` page markers
+/// dropped.
+///
+/// Unescaped bytes are read as UTF-8; a byte that is not valid UTF-8 is read as Windows-1252,
+/// which some writers emit raw (a Latin-1 `ä` byte would otherwise read as `�`).
+pub fn decode_step_string(raw: &[u8]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    let hex =
+        |b: &[u8]| -> Option<u32> { u32::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok() };
+    while i < raw.len() {
+        if raw[i] == b'\\' {
+            let rest = &raw[i..];
+            if rest.starts_with(b"\\\\") {
+                out.push('\\');
+                i += 2;
+                continue;
+            }
+            if rest.starts_with(b"\\X2\\") || rest.starts_with(b"\\X4\\") {
+                let w = if rest[2] == b'2' { 4 } else { 8 };
+                let mut j = i + 4;
+                let mut units: Vec<u16> = Vec::new();
+                while j + w <= raw.len() && !raw[j..].starts_with(b"\\X0\\") {
+                    match hex(&raw[j..j + w]) {
+                        // UTF-16 (with surrogate pairs) for \X2\, code points for \X4\.
+                        Some(u) if w == 4 => units.push(u as u16),
+                        Some(u) => out.extend(char::from_u32(u)),
+                        None => {}
+                    }
+                    j += w;
+                }
+                out.push_str(&String::from_utf16_lossy(&units));
+                i = (j + 4).min(raw.len());
+                continue;
+            }
+            if rest.starts_with(b"\\X\\") && rest.len() >= 5 {
+                if let Some(c) = hex(&rest[3..5]).and_then(char::from_u32) {
+                    out.push(c);
+                }
+                i += 5;
+                continue;
+            }
+            if rest.starts_with(b"\\S\\") && rest.len() >= 4 {
+                out.push(char::from(rest[3].wrapping_add(128)));
+                i += 4;
+                continue;
+            }
+            if rest.len() >= 4 && rest[1] == b'P' && rest[3] == b'\\' {
+                i += 4;
+                continue;
+            }
+        }
+        let st = i;
+        while i < raw.len() && raw[i] != b'\\' {
+            i += 1;
+        }
+        if st == i {
+            out.push('\\');
+            i += 1;
+        } else {
+            for chunk in raw[st..i].utf8_chunks() {
+                out.push_str(chunk.valid());
+                out.extend(chunk.invalid().iter().map(|&b| windows_1252(b)));
+            }
+        }
+    }
+    out
+}
+
+/// A Windows-1252 byte as a character (its 0x80–0x9F differ from Latin-1).
+fn windows_1252(b: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
+    ];
+    match b {
+        0x80..=0x9f => HIGH[usize::from(b - 0x80)],
+        _ => char::from(b),
+    }
+}
+
 /// A neutral B-rep file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExchangeFormat {
@@ -367,6 +450,26 @@ pub fn occt_free_curves(bytes: &[u8]) -> std::result::Result<Vec<FreeCurve>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_scandinavian_letters_in_step_strings() {
+        // Each way writers put "Kääntö Å" in a STEP string.
+        for raw in [
+            &b"K\\X2\\00E400E4\\X0\\nt\\X2\\00F6\\X0\\ \\X2\\00C5\\X0\\"[..],
+            b"K\\X\\E4\\X\\E4nt\\X\\F6 \\X\\C5",
+            b"K\\S\\d\\S\\dnt\\S\\v \\S\\E",
+            "Kääntö Å".as_bytes(),
+            b"K\xe4\xe4nt\xf6 \xc5",
+        ] {
+            assert_eq!(
+                decode_step_string(raw),
+                "Kääntö Å",
+                "{}",
+                raw.escape_ascii()
+            );
+        }
+        assert_eq!(decode_step_string(b"\x80 \\\\ a\\b"), "€ \\ a\\b");
+    }
 
     /// A unit cube as 12 outward triangles.
     fn cube() -> TriMesh {

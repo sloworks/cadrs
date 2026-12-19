@@ -796,37 +796,6 @@ struct Entity {
     args: Vec<Val>,
 }
 
-/// Decodes STEP's `\X2\…\X0\` (UTF-16 hex) and `\X\hh` escapes; other text as it is.
-fn decode_step_string(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some(i) = rest.find('\\') {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i..];
-        if let Some(body) = tail.strip_prefix("\\X2\\")
-            && let Some(end) = body.find("\\X0\\")
-        {
-            let units: Vec<u16> = body.as_bytes()[..end]
-                .chunks(4)
-                .filter_map(|c| u16::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
-                .collect();
-            out.push_str(&String::from_utf16_lossy(&units));
-            rest = &body[end + 4..];
-        } else if let Some(body) = tail.strip_prefix("\\X\\")
-            && body.len() >= 2
-            && let Ok(b) = u8::from_str_radix(&body[..2], 16)
-        {
-            out.push(b as char);
-            rest = &body[2..];
-        } else {
-            out.push('\\');
-            rest = &tail[1..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 fn parse_args(s: &[u8], i: &mut usize) -> Vec<Val> {
     // At '('.
     *i += 1;
@@ -860,9 +829,7 @@ fn parse_args(s: &[u8], i: &mut usize) -> Vec<Val> {
                     bytes.push(s[*i]);
                     *i += 1;
                 }
-                out.push(Val::Str(decode_step_string(&String::from_utf8_lossy(
-                    &bytes,
-                ))));
+                out.push(Val::Str(cadrs_kernel::exchange::decode_step_string(&bytes)));
             }
             b'#' => {
                 *i += 1;
@@ -893,12 +860,12 @@ fn parse_args(s: &[u8], i: &mut usize) -> Vec<Val> {
 }
 
 /// The simple entity instances of a STEP file's DATA section, by id.
-fn step_entities(text: &str) -> std::collections::BTreeMap<u64, Entity> {
+fn step_entities(text: &[u8]) -> std::collections::BTreeMap<u64, Entity> {
     let mut out = std::collections::BTreeMap::new();
-    let Some(start) = text.find("DATA;") else {
+    let Some(start) = text.windows(5).position(|w| w == b"DATA;") else {
         return out;
     };
-    let s = &text.as_bytes()[start + 5..];
+    let s = &text[start + 5..];
     let mut i = 0;
     while i < s.len() {
         // Find the next '#'.
@@ -976,7 +943,7 @@ fn step_entities(text: &str) -> std::collections::BTreeMap<u64, Entity> {
 /// from the top-level ones through their `NEXT_ASSEMBLY_USAGE_OCCURRENCE`s (a product used
 /// twice appears twice), each product's own solids first. Then the shells of its surface models
 /// (silkscreen, say), the same way: the reader gives the surfaces after the solids.
-pub fn step_occurrences(text: &str) -> Vec<(String, usize)> {
+pub fn step_occurrences(text: &[u8]) -> Vec<(String, usize)> {
     use std::collections::{BTreeMap, HashMap};
     let ents = step_entities(text);
     let arg = |e: &Entity, i: usize| e.args.get(i).cloned().unwrap_or(Val::Other);
@@ -1208,7 +1175,7 @@ ENDSEC;\nEND-ISO-10303-21;\n";
 
     #[test]
     fn step_products_in_assembly_order() {
-        let occ = step_occurrences(ASM);
+        let occ = step_occurrences(ASM.as_bytes());
         assert_eq!(
             occ,
             vec![
@@ -1220,6 +1187,15 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         // The reader's order differs: matched by face count. The second bolt is numbered.
         let names = assign_names(&[3, 6, 3, 9], &occ, "file");
         assert_eq!(names, ["Bolt é", "plate", "Bolt é_1", "file"]);
+    }
+
+    #[test]
+    fn step_product_names_in_latin_1() {
+        // A writer that puts the name's Windows-1252 bytes in the file unescaped.
+        let latin1 = ASM.replace("Bolt \\X2\\00E9\\X0\\", "Bolt \u{e4}\u{f6}\u{e5}");
+        let bytes: Vec<u8> = latin1.chars().map(|c| c as u32 as u8).collect();
+        let occ = step_occurrences(&bytes);
+        assert_eq!(occ[1].0, "Bolt äöå");
     }
 
     #[test]
