@@ -6037,13 +6037,9 @@ io-product-none = No Part Studio in this document has a configuration to publish
 io-product-prebuilding = Pre-building every combination for the product package…
 # { $error } is why (an English technical message, e.g. too many combinations).
 io-product-not-prebuilt = Publishing without pre-built combinations: { $error }
-io-product-price-codes = Price code for CPQ
-io-product-price-codes-hint = What the CPQ prices each part by (else its part number). It can read other properties: TOP-{"{"}Material{"}"}. Saved as the parts' "Price code for CPQ" property.
-io-product-price-code-placeholder = Part number
-io-product-price-gap = Can't be priced: no price code or part number
-io-product-price-gap-in = Can't be priced in { $combinations }
-io-product-price-code-by = Priced by part number { $number }
 io-product-no-floor = No plane named { $plane }: the CPQ's room stands the product on the lowest point of its box
+# Shown in the Publish product package dialog. { $property } is the property's name ("Price code for CPQ"); { $parts } lists the parts.
+io-product-uncoded = These models don't have "{ $property }" fully defined: { $parts }
 io-product-unpriced = The CPQ can't price these, with no Price code for CPQ or part number: { $parts }
 # { $path } is the file (or folder) that was written.
 io-exported-path = Exported { $path }
