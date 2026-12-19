@@ -446,7 +446,7 @@ fn configured_materials_appearances_and_properties_reach_the_package() {
     assert_eq!(code(1), "PLT-Aluminum - 1060");
 }
 
-/// Publish product package asks for each part's "Price code for CPQ": the parts are listed once
+/// Publish product package notes parts without a "Price code for CPQ": the parts are listed once
 /// each (an instance by its source part), and setting codes adds the property when the document
 /// has none, in one undo step.
 #[test]
@@ -475,6 +475,7 @@ fn price_codes_are_listed_and_set_adding_the_property() {
     let key = product_package::price_code_key(&doc).unwrap();
     let again = product_package::priced_parts(&doc, fl::ASSEMBLY);
     assert!(again.iter().all(|p| p.gaps.is_empty()), "{again:?}");
+    assert!(again.iter().all(|p| p.missing.is_empty()), "{again:?}");
     for (k, p) in again.iter().enumerate() {
         assert_eq!(p.code, format!("P-{k}"));
         assert_eq!(pr::typed(&doc, p.owner, key, None), format!("P-{k}"));
@@ -1017,6 +1018,9 @@ fn a_price_code_reaches_every_configuration_of_a_configured_part() {
     assert!(
         matches!(parts[0].owner, cadrs_core::properties::PropertyOwner::Part { element, .. } if element == plate)
     );
+    // No code yet: missing in every combination.
+    let combos = product_package::combinations(&doc.element(asm).unwrap().configuration).unwrap();
+    assert_eq!(parts[0].missing.len(), combos.len(), "{parts:?}");
     h.execute(
         &mut doc,
         &product_package::SetPriceCodes {
@@ -1024,7 +1028,8 @@ fn a_price_code_reaches_every_configuration_of_a_configured_part() {
         },
     )
     .unwrap();
-    let combos = product_package::combinations(&doc.element(asm).unwrap().configuration).unwrap();
+    let again = product_package::priced_parts(&doc, asm);
+    assert!(again[0].missing.is_empty(), "{again:?}");
     let mut r = cadrs_core::rebuild::Rebuilder::new();
     let built = product_package::prebuild(&mut r, &doc, asm, &combos).unwrap();
     let c = &built[0].combination;
@@ -1051,6 +1056,8 @@ fn standard_content_is_listed_with_its_part_number() {
         .unwrap_or_else(|| panic!("{parts:?}"));
     assert_eq!(screw.part_number, "HCS-1/4-28-0.75-SS");
     assert!(screw.gaps.is_empty(), "{screw:?}");
+    // Its part number prices it, but its Price code for CPQ isn't defined: the dialog notes it.
+    assert_eq!(screw.missing, [String::new()], "{screw:?}");
 }
 
 /// Frames and sheet metal publish like other parts: a frame member's suppression and a sheet

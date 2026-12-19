@@ -1100,6 +1100,9 @@ pub struct PricedPart {
     /// The combinations ("Size Large") where it has neither a price code nor a part number,
     /// so the CPQ couldn't price it ("" for a studio without combinations).
     pub gaps: Vec<String>,
+    /// The combinations where it has no [`PRICE_CODE`] (part number or not): not empty means
+    /// its price code isn't fully defined ("" for a studio without combinations).
+    pub missing: Vec<String>,
 }
 
 /// The [`PRICE_CODE`] property's definition in `doc`, by name (any case).
@@ -1152,11 +1155,15 @@ pub fn priced_parts(doc: &Document, studio: ElementId) -> Vec<PricedPart> {
                             .trim()
                             .to_string(),
                         gaps: Vec::new(),
+                        missing: Vec::new(),
                     });
                     out.len() - 1
                 }
             };
             let has = |k: PropertyKey| !pr::text(&d, read, k, Some(&build)).trim().is_empty();
+            if !key.is_some_and(has) && !out[i].missing.contains(&label) {
+                out[i].missing.push(label.clone());
+            }
             if !key.is_some_and(has)
                 && !has(PropertyKey::PartNumber)
                 && !out[i].gaps.contains(&label)

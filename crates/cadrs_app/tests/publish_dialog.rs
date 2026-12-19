@@ -1,5 +1,5 @@
 //! The Publish product package dialog opens: its widgets spawn without clashing components
-//! (a bundle with a component twice only panics when spawned), the price-code warning included.
+//! (a bundle with a component twice only panics when spawned), the price-code notice included.
 
 use bevy::prelude::*;
 use cadrs_app::ActiveDocument;
@@ -13,9 +13,9 @@ fn the_publish_dialog_opens_with_a_part_the_cpq_cant_price() {
     let plate = doc.elements[0].id;
     let mut h = cadrs_core::History::default();
     wh::configured_in(&mut DocHistory(&mut doc, &mut h), plate).unwrap();
-    // The plate has neither a price code nor a part number: the dialog warns.
+    // The plate has no price code: the dialog notes it.
     let parts = cadrs_core::product_package::priced_parts(&doc, plate);
-    assert!(parts.iter().any(|p| !p.gaps.is_empty()), "{parts:?}");
+    assert!(parts.iter().any(|p| !p.missing.is_empty()), "{parts:?}");
     let mut world = World::new();
     let mut active = ActiveDocument::new(doc);
     active.active = Some(plate);
@@ -25,8 +25,10 @@ fn the_publish_dialog_opens_with_a_part_the_cpq_cant_price() {
     world.flush();
     let mut q = world.query::<&Name>();
     let names: Vec<String> = q.iter(&world).map(|n| n.to_string()).collect();
+    assert!(names.iter().any(|n| n == "product-uncoded"), "{names:?}");
+    // A notice only: no fields to type codes in.
     assert!(
-        names.iter().any(|n| n.starts_with("product-price-0")),
+        !names.iter().any(|n| n.starts_with("product-price-")),
         "{names:?}"
     );
     // No plane named cpq-floor-plane: the dialog says so.

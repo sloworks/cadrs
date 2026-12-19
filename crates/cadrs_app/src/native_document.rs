@@ -16,15 +16,13 @@ impl Plugin for NativeDocumentPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(activate)
             .add_observer(submit)
-            .add_systems(Update, (folder_picked, finish_products, show_price_gaps));
+            .add_systems(Update, (folder_picked, finish_products));
     }
 }
 /// The open export dialog; `product`: the Part Studio it publishes as a product package.
 #[derive(Component)]
 struct NativeExport {
     product: Option<cadrs_core::ElementId>,
-    /// The product's parts whose price code the dialog asks for, in its fields' order.
-    priced: Vec<cadrs_core::product_package::PricedPart>,
 }
 
 pub fn open_export(world: &mut World) {
@@ -56,20 +54,22 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
         return;
     };
     let base = doc.doc.name.clone();
-    let priced = product
+    let uncoded: Vec<String> = product
         .map(|id| cadrs_core::product_package::priced_parts(&doc.doc, id))
-        .unwrap_or_default();
-    let rows: Vec<(String, String, Vec<String>, String)> = priced
-        .iter()
-        .map(|p| {
-            (
-                p.name.clone(),
-                p.code.clone(),
-                p.gaps.clone(),
-                p.part_number.clone(),
-            )
-        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.missing.is_empty())
+        .map(|p| p.name)
         .collect();
+    let uncoded = (!uncoded.is_empty()).then(|| {
+        tr_with(
+            "io-product-uncoded",
+            &[
+                ("property", cadrs_core::product_package::PRICE_CODE),
+                ("parts", &uncoded.join(", ")),
+            ],
+        )
+    });
     let no_floor = product
         .and_then(|id| doc.doc.element(id))
         .is_some_and(|e| cadrs_core::product_package::floor_plane(e).is_none());
@@ -162,106 +162,22 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                             .outline()
                             .build(t),
                     );
-                    // Each part's Price code for CPQ, which the CPQ prices it by.
-                    if !rows.is_empty() {
-                        g.spawn((
-                            t.text(
-                                tr("io-product-price-codes"),
-                                t.font_base,
-                                FontWeight::BOLD,
-                                t.foreground,
-                            ),
-                            Translated("io-product-price-codes"),
-                        ));
-                        g.spawn(t.text(
-                            tr("io-product-price-codes-hint"),
-                            t.font_sm,
-                            FontWeight::NORMAL,
-                            t.muted_foreground,
-                        ))
-                        .insert((
-                            TextLayout::new(
-                                bevy::text::Justify::Left,
-                                bevy::text::LineBreak::WordBoundary,
-                            ),
-                            Node {
-                                width: Val::Percent(100.0),
-                                min_width: Val::Px(0.0),
-                                ..default()
-                            },
-                        ));
-                        for (k, (name, code, gaps, number)) in rows.iter().enumerate() {
-                            g.spawn(Node {
-                                column_gap: Val::Px(8.0),
-                                align_items: AlignItems::Center,
-                                width: Val::Percent(100.0),
-                                ..default()
-                            })
-                            .with_children(|r| {
-                                r.spawn((
-                                    t.text(
-                                        name.clone(),
-                                        t.font_sm,
-                                        FontWeight::NORMAL,
-                                        t.foreground,
-                                    ),
-                                    Node {
-                                        width: Val::Px(160.0),
-                                        flex_shrink: 0.0,
-                                        overflow: Overflow::clip(),
-                                        ..default()
-                                    },
-                                ))
-                                .insert(TextLayout::no_wrap());
-                                r.spawn(
-                                    TextInput::new(format!("product-price-{k}"))
-                                        .value(code.clone())
-                                        // Without a code it's priced by its part number.
-                                        .placeholder(if number.is_empty() {
-                                            tr("io-product-price-code-placeholder")
-                                        } else {
-                                            tr_with(
-                                                "io-product-price-code-by",
-                                                &[("number", number.as_str())],
-                                            )
-                                        })
-                                        .select_all_on_focus()
-                                        .width(Val::Percent(100.0))
-                                        .height(24.0)
-                                        .build(t),
-                                );
-                            });
-                            // Where the CPQ couldn't price it: shown while its field is empty.
-                            if !gaps.is_empty() {
-                                let text = if gaps.iter().all(|g| g.is_empty()) {
-                                    tr("io-product-price-gap")
-                                } else {
-                                    tr_with(
-                                        "io-product-price-gap-in",
-                                        &[("combinations", &gaps.join("; "))],
-                                    )
-                                };
-                                // (`text` brings a TextLayout: insert, so this one replaces it.)
-                                g.spawn(t.text(text, t.font_sm, FontWeight::NORMAL, t.danger))
-                                    .insert((
-                                        PriceGap(k),
-                                        TextLayout::new(
-                                            bevy::text::Justify::Left,
-                                            bevy::text::LineBreak::WordBoundary,
-                                        ),
-                                        Node {
-                                            width: Val::Percent(100.0),
-                                            min_width: Val::Px(0.0),
-                                            display: if code.trim().is_empty() {
-                                                Display::Flex
-                                            } else {
-                                                Display::None
-                                            },
-                                            ..default()
-                                        },
-                                    ));
-                            }
-                        }
+                    // Parts without a Price code for CPQ as they are or in any of their
+                    // configurations: a notice only, the codes are set in the parts.
+                    if let Some(text) = &uncoded {
+                        g.spawn(t.text(text.clone(), t.font_sm, FontWeight::NORMAL, t.danger))
+                            .insert((
+                                Name::new("product-uncoded"),
+                                TextLayout::new(
+                                    bevy::text::Justify::Left,
+                                    bevy::text::LineBreak::WordBoundary,
+                                ),
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    min_width: Val::Px(0.0),
+                                    ..default()
+                                },
+                            ));
                     }
                     // The plane the CPQ stands the product on, else a warning.
                     if no_floor {
@@ -303,33 +219,11 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                 );
             })
             .build(&theme),
-        NativeExport { product, priced },
+        NativeExport { product },
         DespawnOnExit(AppState::Document),
     ));
     world.flush();
 }
-/// The warning under the `k`th price-code field: parts the CPQ couldn't price.
-#[derive(Component)]
-struct PriceGap(usize);
-
-/// Shows each [`PriceGap`] while its field is empty, as the codes are typed.
-fn show_price_gaps(
-    fields: Query<(&Name, &EditableText), With<TextInputField>>,
-    mut gaps: Query<(&PriceGap, &mut Node)>,
-) {
-    for (gap, mut node) in &mut gaps {
-        let name = format!("product-price-{}-field", gap.0);
-        let empty = fields
-            .iter()
-            .find(|(n, _)| n.as_str() == name)
-            .is_none_or(|(_, t)| t.value().to_string().trim().is_empty());
-        let want = if empty { Display::Flex } else { Display::None };
-        if node.display != want {
-            node.display = want;
-        }
-    }
-}
-
 fn field(world: &mut World, name: &str) -> String {
     let mut q = world.query_filtered::<(&Name, &EditableText), With<TextInputField>>();
     q.iter(world)
@@ -359,33 +253,10 @@ fn export(world: &mut World) {
         notify(world, Notification::warning(tr("io-native-export-missing")));
         return;
     }
-    let (product, priced) = {
+    let product = {
         let mut q = world.query::<&NativeExport>();
-        q.iter(world)
-            .find(|d| d.product.is_some())
-            .map(|d| (d.product, d.priced.clone()))
-            .unwrap_or_default()
+        q.iter(world).find_map(|d| d.product)
     };
-    // Price codes typed in the dialog go into the parts first (the property added when the
-    // document has none), so the package carries them: one undo step.
-    let codes: Vec<_> = priced
-        .iter()
-        .enumerate()
-        .filter_map(|(k, p)| {
-            let typed = field(world, &format!("product-price-{k}-field"));
-            (typed.trim() != p.code.trim()).then_some((p.owner, typed))
-        })
-        .collect();
-    if !codes.is_empty()
-        && let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
-        && let Err(e) = doc.execute(&cadrs_core::product_package::SetPriceCodes { codes })
-    {
-        notify(
-            world,
-            Notification::warning(tr_with("io-export-failed", &[("error", &e.to_string())])),
-        );
-        return;
-    }
     let ext = match product {
         Some(_) => cadrs_core::product_package::EXTENSION,
         None => "cadrs",
