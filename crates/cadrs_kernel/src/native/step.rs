@@ -248,7 +248,7 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        Ok(decode_string(&raw))
+        Ok(crate::exchange::decode_step_string(&raw))
     }
 
     fn number(&mut self) -> Result<f64, String> {
@@ -371,70 +371,6 @@ fn parse_real(t: &str) -> Option<f64> {
         s = s.replacen('.', "0.", 1);
     }
     s.parse().ok()
-}
-
-/// Decodes a string's escapes (`\\`, `\X2\hhhh…\X0\`, `\X4\hhhhhhhh…\X0\`, `\X\hh`, `\S\c`,
-/// `\Px\` page markers dropped).
-fn decode_string(raw: &[u8]) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    let hex =
-        |b: &[u8]| -> Option<u32> { u32::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok() };
-    while i < raw.len() {
-        if raw[i] == b'\\' {
-            let rest = &raw[i..];
-            if rest.starts_with(b"\\\\") {
-                out.push('\\');
-                i += 2;
-                continue;
-            }
-            if rest.starts_with(b"\\X2\\") || rest.starts_with(b"\\X4\\") {
-                let w = if rest[2] == b'2' { 4 } else { 8 };
-                let mut j = i + 4;
-                let mut units: Vec<u16> = Vec::new();
-                while j + w <= raw.len() && !raw[j..].starts_with(b"\\X0\\") {
-                    match hex(&raw[j..j + w]) {
-                        // UTF-16 (with surrogate pairs) for \X2\, code points for \X4\.
-                        Some(u) if w == 4 => units.push(u as u16),
-                        Some(u) => out.extend(char::from_u32(u)),
-                        None => {}
-                    }
-                    j += w;
-                }
-                out.push_str(&String::from_utf16_lossy(&units));
-                i = (j + 4).min(raw.len());
-                continue;
-            }
-            if rest.starts_with(b"\\X\\") && rest.len() >= 5 {
-                if let Some(c) = hex(&rest[3..5]).and_then(char::from_u32) {
-                    out.push(c);
-                }
-                i += 5;
-                continue;
-            }
-            if rest.starts_with(b"\\S\\") && rest.len() >= 4 {
-                out.push(char::from_u32(rest[3] as u32 + 128).unwrap_or('?'));
-                i += 4;
-                continue;
-            }
-            if rest.len() >= 4 && rest[1] == b'P' && rest[3] == b'\\' {
-                i += 4;
-                continue;
-            }
-        }
-        // Plain bytes (UTF-8 passes through, as some writers emit it).
-        let st = i;
-        while i < raw.len() && raw[i] != b'\\' {
-            i += 1;
-        }
-        if st == i {
-            out.push('\\');
-            i += 1;
-        } else {
-            out.push_str(&String::from_utf8_lossy(&raw[st..i]));
-        }
-    }
-    out
 }
 
 /// Encodes a string for the file: quotes doubled, backslashes doubled, non-ASCII as `\X2\`.
@@ -4317,7 +4253,7 @@ END-ISO-10303-21;
         assert!(parse(b"not a step file").is_err());
         assert_eq!(encode_string("it's \u{e9}"), "'it''s \\X2\\00E9\\X0\\'");
         assert_eq!(
-            decode_string(
+            crate::exchange::decode_step_string(
                 encode_string("a\\b \u{1F600}")
                     .trim_matches('\'')
                     .as_bytes()
