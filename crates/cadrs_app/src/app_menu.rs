@@ -1,6 +1,6 @@
 //! The app menu: the cadrs mark at the top left opens it, on the documents page and in a
 //! document. In a document it has the way back to the documents and what the document menu
-//! had (rename, export, a version, the workspaces, the units, a full rebuild); on the documents
+//! had (rename, export, drawings to zip, a version, the workspaces, the units, a full rebuild); on the documents
 //! page, the documents folder, the labels and the Trash. Both end with Preferences, the
 //! keyboard shortcuts, GitHub (the repository, in the browser) and Report a problem
 //! (`crate::crash`).
@@ -157,6 +157,12 @@ fn document_entries(workspaces: Vec<MenuEntry>, social: bool) -> Vec<MenuEntry> 
         .icon("file-export")
         .into(),
         MenuItem::new(
+            "document-menu-drawings-zip",
+            tr("shell-app-menu-export-drawings-zip"),
+        )
+        .icon("file-export")
+        .into(),
+        MenuItem::new(
             "document-menu-create-version",
             tr("shell-app-menu-create-version"),
         )
@@ -178,7 +184,7 @@ fn document_entries(workspaces: Vec<MenuEntry>, social: bool) -> Vec<MenuEntry> 
     if social {
         // After Create version.
         entries.insert(
-            5,
+            7,
             MenuItem::new("document-menu-request-quote", tr("rfq-menu"))
                 .icon("receipt")
                 .into(),
@@ -260,6 +266,7 @@ fn on_app_menu_action(
         "document-menu-product-package" => {
             commands.queue(crate::native_document::open_product_export)
         }
+        "document-menu-drawings-zip" => commands.queue(crate::drawing_area::export_drawings_zip),
         "document-menu-units" => commands.queue(crate::units_dialog::open_units_dialog),
         "document-menu-request-quote" => {
             commands.queue(|world: &mut World| crate::social_area::run(world, |c| c.request_quote))
