@@ -49,10 +49,3 @@ combination, `circles` measure hints and `drawings` are not (sloworks/cadrs-cpq
 - **Done when:** `product_package` tests assert each field reaches `product.json`.
 - **Open:** where internal properties are marked in CADrs (default: every text property goes).
 
-### ☐ Area m² per part in the package
-The CPQ prices parts per m² by an "Area m²" property, which the package does not write.
-
-- **Wanted:** "Area m²" in each part's `properties` for parts priced per m².
-- **Known:** Price code for CPQ already goes, resolved per combination (Markku, 2026-12-14: price
-  codes are part properties named "Price code for CPQ", not BOM columns).
-- **Open:** which faces make the area (default: the largest planar face, one side).
