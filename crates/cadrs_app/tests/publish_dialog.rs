@@ -34,3 +34,27 @@ fn the_publish_dialog_opens_with_a_part_the_cpq_cant_price() {
     // No plane named cpq-floor-plane: the dialog says so.
     assert!(names.iter().any(|n| n == "product-no-floor"), "{names:?}");
 }
+
+/// The dialog asks who the package is for: the CPQ's pricing-only one or the full viewer's.
+#[test]
+fn the_publish_dialog_offers_the_cpq_and_the_full_viewer() {
+    let mut doc = Document::new("Configured plate");
+    let plate = doc.elements[0].id;
+    let mut h = cadrs_core::History::default();
+    wh::configured_in(&mut DocHistory(&mut doc, &mut h), plate).unwrap();
+    let mut world = World::new();
+    let mut active = ActiveDocument::new(doc);
+    active.active = Some(plate);
+    world.insert_resource(active);
+    world.insert_resource(cadrs_ui::Theme::default());
+    cadrs_app::native_document::open_product_export(&mut world);
+    world.flush();
+    let mut q = world.query::<(&Name, &cadrs_ui::RadioGroupState)>();
+    let groups: Vec<_> = q
+        .iter(&world)
+        .filter(|(n, _)| n.as_str() == "product-target")
+        .map(|(_, s)| s.selected)
+        .collect();
+    // One group, the CPQ chosen.
+    assert_eq!(groups, vec![Some(0)]);
+}

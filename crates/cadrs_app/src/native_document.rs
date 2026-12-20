@@ -7,7 +7,8 @@ use bevy::{
 };
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::{
-    Button, DialogClose, Notification, TextInputField, TextSubmit, prelude::*, show_notification,
+    Button, DialogClose, Notification, RadioGroup, RadioGroupState, TextInputField, TextSubmit,
+    prelude::*, show_notification,
 };
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,22 @@ impl Plugin for NativeDocumentPlugin {
 #[derive(Component)]
 struct NativeExport {
     product: Option<cadrs_core::ElementId>,
+}
+
+/// The radio group that picks [`cadrs_core::product_package::Target`].
+const TARGET_GROUP: &str = "product-target";
+
+/// The target the open dialog's radio chose (the CPQ's when it has none).
+fn chosen_target(world: &mut World) -> cadrs_core::product_package::Target {
+    let mut q = world.query::<(&Name, &RadioGroupState)>();
+    match q
+        .iter(world)
+        .find(|(n, _)| n.as_str() == TARGET_GROUP)
+        .and_then(|(_, s)| s.selected)
+    {
+        Some(1) => cadrs_core::product_package::Target::Viewer,
+        _ => cadrs_core::product_package::Target::Cpq,
+    }
 }
 
 pub fn open_export(world: &mut World) {
@@ -128,6 +145,16 @@ fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
                             .build(t),
                     );
                     g.spawn(t.text(format, t.font_base, FontWeight::NORMAL, t.foreground));
+                    // Who the package is for: the CPQ gets no model, the full viewer gets it.
+                    if product.is_some() {
+                        g.spawn(
+                            RadioGroup::new(TARGET_GROUP)
+                                .option("product-target-cpq", tr("io-product-target-cpq"))
+                                .option("product-target-viewer", tr("io-product-target-viewer"))
+                                .selected(Some(0))
+                                .build(t),
+                        );
+                    }
                     g.spawn(t.text(contents, t.font_sm, FontWeight::NORMAL, t.muted_foreground))
                         .insert((
                             TextLayout::new(
@@ -269,6 +296,7 @@ fn export(world: &mut World) {
         base
     };
     let (base, folder) = (base.to_string(), folder.trim().to_string());
+    let target = chosen_target(world);
     if world.get_resource::<ActiveDocument>().is_none() {
         return;
     }
@@ -277,8 +305,8 @@ fn export(world: &mut World) {
     // placeholder).
     close(world);
     crate::thumbnail::then(world, move |world| match product {
-        Some(studio) => start_product(world, base, folder, studio),
-        None => write_package(world, &base, &folder, None, &[]),
+        Some(studio) => start_product(world, base, folder, studio, target),
+        None => write_package(world, &base, &folder, None, &[], target),
     });
 }
 
@@ -290,11 +318,18 @@ struct RunningProduct {
     base: String,
     folder: String,
     studio: cadrs_core::ElementId,
+    target: cadrs_core::product_package::Target,
 }
 
 /// Pre-builds `studio`'s combinations, then writes its package ([`finish_products`]); with too
 /// many combinations, writes it without them and says so.
-fn start_product(world: &mut World, base: String, folder: String, studio: cadrs_core::ElementId) {
+fn start_product(
+    world: &mut World,
+    base: String,
+    folder: String,
+    studio: cadrs_core::ElementId,
+    target: cadrs_core::product_package::Target,
+) {
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
@@ -307,6 +342,7 @@ fn start_product(world: &mut World, base: String, folder: String, studio: cadrs_
                     base,
                     folder,
                     studio,
+                    target,
                 },
                 DespawnOnExit(AppState::Document),
             ));
@@ -316,7 +352,7 @@ fn start_product(world: &mut World, base: String, folder: String, studio: cadrs_
                 world,
                 Notification::warning(tr_with("io-product-not-prebuilt", &[("error", &why)])),
             );
-            write_package(world, &base, &folder, Some(studio), &[]);
+            write_package(world, &base, &folder, Some(studio), &[], target);
         }
     }
 }
@@ -333,9 +369,14 @@ fn finish_products(world: &mut World) {
         };
         world.despawn(e);
         match result.unwrap_or_else(|| Err(tr("io-kernel-stopped"))) {
-            Ok(prebuilt) => {
-                write_package(world, &run.base, &run.folder, Some(run.studio), &prebuilt)
-            }
+            Ok(prebuilt) => write_package(
+                world,
+                &run.base,
+                &run.folder,
+                Some(run.studio),
+                &prebuilt,
+                run.target,
+            ),
             Err(why) => notify(
                 world,
                 Notification::warning(tr_with("io-export-failed", &[("error", &why)])),
@@ -352,6 +393,7 @@ fn write_package(
     folder: &str,
     product: Option<cadrs_core::ElementId>,
     prebuilt: &[cadrs_core::product_package::Prebuilt],
+    target: cadrs_core::product_package::Target,
 ) {
     let ext = match product {
         Some(_) => cadrs_core::product_package::EXTENSION,
@@ -373,8 +415,10 @@ fn write_package(
     });
     let store = &world.resource::<DocumentStore>().0;
     let result = match product {
-        Some(studio) => cadrs_core::product_package::pack(&doc.doc, &meta, store, studio, prebuilt)
-            .and_then(|bytes| cadrs_core::native::write_new(&path, &bytes)),
+        Some(studio) => {
+            cadrs_core::product_package::pack(&doc.doc, &meta, store, studio, prebuilt, target)
+                .and_then(|bytes| cadrs_core::native::write_new(&path, &bytes))
+        }
         None => cadrs_core::native::export(&path, &doc.doc, &meta, store),
     };
     // Parts the CPQ can't price, by combination, so the gap shows when publishing.

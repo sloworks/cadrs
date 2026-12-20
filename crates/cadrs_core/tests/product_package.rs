@@ -28,7 +28,15 @@ fn package_lists_inputs_and_carries_the_model() {
     store.create(&doc, &meta).unwrap();
     assert_eq!(product_package::studios(&doc).len(), 1);
 
-    let bytes = product_package::pack(&doc, &meta, &store, studio, &[]).unwrap();
+    let bytes = product_package::pack(
+        &doc,
+        &meta,
+        &store,
+        studio,
+        &[],
+        product_package::Target::Viewer,
+    )
+    .unwrap();
     let package = product_package::unpack(&bytes).unwrap();
     let m = &package.manifest;
     assert_eq!((m.format.as_str(), m.version), ("cadrs-product", 1));
@@ -56,7 +64,7 @@ fn package_lists_inputs_and_carries_the_model() {
     }
     assert_eq!(m.inputs[2].kind, Kind::Checkbox { default: true });
     assert!(package.preview.is_some());
-    let model = native::unpack(&package.model).unwrap();
+    let model = native::unpack(package.model.as_ref().unwrap()).unwrap();
     assert_eq!(model.file.document.id, doc.id);
 
     // The JSON a PHP or TypeScript reader sees.
@@ -66,6 +74,36 @@ fn package_lists_inputs_and_carries_the_model() {
     assert_eq!(json["inputs"][1]["limits"]["min"], serde_json::Value::Null);
     assert_eq!(json["inputs"][0]["options"][1]["name"], "Birch");
     assert_eq!(json["rules"], serde_json::json!([]));
+}
+
+/// A CPQ package carries no `model.cadrs`; a viewer package does; a manifest without `target`
+/// reads as the CPQ's.
+#[test]
+fn the_target_decides_whether_the_model_is_packed() {
+    let mut doc = Document::new("Table");
+    let studio = doc.elements[0].id;
+    doc.elements[0]
+        .configuration_mut()
+        .unwrap()
+        .inputs
+        .push(ConfigInput::checkbox("Shelf", true));
+    let meta = DocumentMeta::new("author", 100);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("store"));
+    store.create(&doc, &meta).unwrap();
+    let pack = |t| product_package::pack(&doc, &meta, &store, studio, &[], t).unwrap();
+    let cpq = product_package::unpack(&pack(product_package::Target::Cpq)).unwrap();
+    assert_eq!(cpq.manifest.target, product_package::Target::Cpq);
+    assert!(cpq.model.is_none());
+    let viewer = product_package::unpack(&pack(product_package::Target::Viewer)).unwrap();
+    assert_eq!(viewer.manifest.target, product_package::Target::Viewer);
+    assert!(viewer.model.is_some());
+    let json = serde_json::to_value(&viewer.manifest).unwrap();
+    assert_eq!(json["target"], "viewer");
+    let mut old = json;
+    old.as_object_mut().unwrap().remove("target");
+    let m: product_package::Manifest = serde_json::from_value(old).unwrap();
+    assert_eq!(m.target, product_package::Target::Cpq);
 }
 
 #[test]
@@ -166,7 +204,15 @@ fn every_combination_is_prebuilt_with_its_model_and_bom() {
     let store = Store::new(temp.path().join("store"));
     let meta = DocumentMeta::new("author", 100);
     store.create(&doc, &meta).unwrap();
-    let bytes = product_package::pack(&doc, &meta, &store, el, &built).unwrap();
+    let bytes = product_package::pack(
+        &doc,
+        &meta,
+        &store,
+        el,
+        &built,
+        product_package::Target::Viewer,
+    )
+    .unwrap();
     let package = product_package::unpack(&bytes).unwrap();
     assert_eq!(package.manifest.combinations.len(), 4);
     assert_eq!(package.models.len(), 4);

@@ -4,7 +4,8 @@
 //! A ZIP of:
 //! - `product.json` ([`Manifest`]): the product's inputs as the customer picks them, with their
 //!   defaults, units and [`Limits`], and its [`rules`](Manifest::rules).
-//! - `model.cadrs`: the whole document as [`crate::native::pack`] writes it.
+//! - `model.cadrs`: the whole document as [`crate::native::pack`] writes it; only for
+//!   [`Target::Viewer`].
 //! - `preview.png`: the document's thumbnail, when it has one.
 //! - `combinations/<key>/model.glb` and `combinations/<key>/bom.json`: each pre-built combination's model and BOM ([`prebuild`]), listed with its
 //!   bill of materials and exploded view in [`Manifest::combinations`]. Each GLB node carries its
@@ -30,6 +31,19 @@ use crate::{DocumentMeta, Store};
 pub const FORMAT: &str = "cadrs-product";
 /// [`Manifest::version`]: raised when a reader of the last one would misread the new one.
 pub const VERSION: u32 = 1;
+/// Who a package is published for ([`Manifest::target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    /// The CPQ: pre-built combinations and their BOMs, no `model.cadrs`. A package without
+    /// `target` is this one.
+    #[default]
+    Cpq,
+    /// The full viewer: the CPQ's contents and `model.cadrs`, which the viewer reads for what
+    /// the CPQ never needs.
+    Viewer,
+}
+
 /// The file extension, without the dot.
 pub const EXTENSION: &str = "cadrs-product";
 
@@ -42,6 +56,9 @@ pub struct Manifest {
     pub format: String,
     /// [`VERSION`] when written.
     pub version: u32,
+    /// Who it is for; missing means [`Target::Cpq`].
+    #[serde(default)]
+    pub target: Target,
     /// The product's name: its Part Studio's.
     pub name: String,
     /// The CADrs that wrote it ("CADrs 0.1.0").
@@ -372,6 +389,7 @@ pub fn manifest(doc: &Document, studio: ElementId) -> Result<Manifest, String> {
     Ok(Manifest {
         format: FORMAT.into(),
         version: VERSION,
+        target: Target::Cpq,
         name: element.name.clone(),
         generator: format!("CADrs {}", env!("CARGO_PKG_VERSION")),
         document: Named {
@@ -896,37 +914,36 @@ fn input(i: &ConfigInput) -> Input {
     }
 }
 
-/// The bytes of a `.cadrs-product` file publishing `studio` of `doc`.
+/// The bytes of a `.cadrs-product` file publishing `studio` of `doc` for `target`.
 pub fn pack(
     doc: &Document,
     meta: &DocumentMeta,
     store: &Store,
     studio: ElementId,
     prebuilt: &[Prebuilt],
+    target: Target,
 ) -> Result<Vec<u8>, String> {
     let mut manifest = manifest(doc, studio)?;
+    manifest.target = target;
     manifest.combinations = prebuilt.iter().map(|p| p.combination.clone()).collect();
     manifest.explode = prebuilt
         .first()
         .map(|p| p.combination.explode.clone())
         .unwrap_or_default();
-    let model = crate::native::pack(doc, meta, store, true)?;
+    let model = match target {
+        Target::Viewer => Some(crate::native::pack(doc, meta, store, true)?),
+        Target::Cpq => None,
+    };
     let preview = match cadrs_fs::read(store.thumbnail_path(doc.id)) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
     };
-    let entries = vec![
-        (
-            "product.json",
-            serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
-        ),
-        ("model.cadrs", model),
-    ];
-    let mut entries: Vec<(String, Vec<u8>)> = entries
-        .into_iter()
-        .map(|(n, b)| (n.to_string(), b))
-        .collect();
+    let mut entries: Vec<(String, Vec<u8>)> = vec![(
+        "product.json".to_string(),
+        serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+    )];
+    entries.extend(model.map(|m| ("model.cadrs".to_string(), m)));
     entries.extend(preview.map(|p| ("preview.png".to_string(), p)));
     for p in prebuilt {
         let c = &p.combination;
@@ -1025,8 +1042,8 @@ pub fn bom_file(doc: &Document, studio: ElementId, c: &Combination) -> serde_jso
 /// A `.cadrs-product` file read back.
 pub struct Package {
     pub manifest: Manifest,
-    /// `model.cadrs`, for [`crate::native::unpack`].
-    pub model: Vec<u8>,
+    /// `model.cadrs`, for [`crate::native::unpack`]; only a [`Target::Viewer`] package has one.
+    pub model: Option<Vec<u8>>,
     pub preview: Option<Vec<u8>>,
     /// Each pre-built combination's GLB, in [`Manifest::combinations`]' order.
     pub models: Vec<Vec<u8>>,
@@ -1068,7 +1085,10 @@ pub fn unpack(bytes: &[u8]) -> Result<Package, String> {
             manifest.version
         ));
     }
-    let model = read("model.cadrs")?.ok_or("Product package has no model.cadrs")?;
+    let model = read("model.cadrs")?;
+    if manifest.target == Target::Viewer && model.is_none() {
+        return Err("Product package has no model.cadrs".into());
+    }
     let models = manifest
         .combinations
         .iter()
