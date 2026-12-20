@@ -49,3 +49,14 @@ combination, `circles` measure hints and `drawings` are not (sloworks/cadrs-cpq
 - **Done when:** `product_package` tests assert each field reaches `product.json`.
 - **Open:** where internal properties are marked in CADrs (default: every text property goes).
 
+
+### ☐ The full viewer's package is the CPQ's plus the model
+Publish product package has the two targets (`Target::Cpq`, `Target::Viewer`); the viewer one adds
+only `model.cadrs`.
+
+- **Wanted:** the viewer target also carries drawings (`drawings/<id>/drawing.pdf`, `.dxf`),
+  named views (with the view's ortho height), hole circles and the properties the designer ticks;
+  the CPQ target carries only the pricing properties (Price code for CPQ, Price code, Area m²,
+  Length m), and `model.cadrs` is optional in the viewer one.
+- **Known:** viewer spec https://claude.ai/artifact/8wW9NU2KMiue66Pr91g641; the CPQ side
+  (sloworks/cadrs-cpq PR 40) refuses `target: viewer`. Today every text property goes in both.

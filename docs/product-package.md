@@ -11,10 +11,18 @@ the reader's side.
 | Entry | What it is |
 |---|---|
 | `product.json` | The manifest below. |
-| `model.cadrs` | The whole document as a native `.cadrs` package (Export document… writes the same). |
+| `model.cadrs` | The whole document as a native `.cadrs` package (Export document… writes the same). Only in a `viewer` package. |
 | `preview.png` | The document's thumbnail, when it has one. |
 | `combinations/<key>/model.glb` | Each pre-built combination's model: a node per solid part (the studio's own and its instances') in its colour, metres, +Y up. Each node's `extras.partId` is the part's id, the same in every combination. |
 | `combinations/<key>/bom.json` | The same combination's BOM in the shape of MCP `get_bom`, which the CPQ prices by: `properties`, `parts` (by `extras.partId`, with each part's text properties such as Price code for CPQ) `rows` (`quantity`, `parts`, `cells` by column label) and `explode` (its exploded view's moves, for the CPQ page's Explode button). |
+
+## Targets
+
+The dialog asks who the package is for, written as `target` in `product.json`:
+
+- `cpq` (a missing `target` reads as this): no `model.cadrs`, so the customer-facing CPQ never
+  holds the design. sloworks/cadrs-cpq refuses a `viewer` package on upload.
+- `viewer`: the same contents and `model.cadrs`, for the full viewer.
 
 ## `product.json`, version 1
 
@@ -22,6 +30,7 @@ the reader's side.
 {
   "format": "cadrs-product",
   "version": 1,
+  "target": "cpq",
   "name": "Table",
   "generator": "CADrs 0.1.0",
   "document": { "id": "3f2a…", "name": "Tables" },
