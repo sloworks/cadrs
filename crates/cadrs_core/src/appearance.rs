@@ -38,8 +38,11 @@ impl Appearance {
         }
     }
 
-    pub fn with_alpha(self, alpha: u8) -> Self {
-        Self { alpha, ..self }
+    pub const fn with_alpha(self, alpha: u8) -> Self {
+        Self {
+            rgb: self.rgb,
+            alpha,
+        }
     }
 
     pub fn is_opaque(&self) -> bool {
@@ -187,7 +190,7 @@ pub fn palette(n: u32) -> Appearance {
 }
 
 /// A part's appearance: its own, else (a pattern's or mirror's copy, P3.8, PS9.6) its seed
-/// part's, else its palette colour (a copy has its seed's palette entry).
+/// part's, else its material's, else its palette colour (a copy has its seed's palette entry).
 pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
     let own = |id: crate::ids::PartId| {
         props
@@ -198,6 +201,7 @@ pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
     own(part.id)
         .or_else(|| own(part.source?))
         .or_else(|| part.derived.as_ref()?.appearance)
+        .or_else(|| crate::parts::part_material(part, props)?.appearance)
         .or_else(|| {
             // Partial face styles must leave unstyled faces at the palette color, including
             // after a transform or pattern changes the imported faces' names.

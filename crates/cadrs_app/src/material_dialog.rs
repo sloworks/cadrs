@@ -9,6 +9,9 @@
 //!   Poisson's ratio, Young's modulus, the tensile and compressive yield and ultimate strengths,
 //!   in the workspace units (kg/m³ and MPa in a metric workspace, lb/in³ and Psi in inches, as
 //!   the course's screenshot shows them).
+//! - Each material has an **Appearance**: a part with the material shows it unless the part has
+//!   an appearance of its own. The Custom tab picks one of the Edit appearance dialog's swatches
+//!   (or **None**).
 //! - **Custom** tab: your own name and values, stored with the part; with a custom library
 //!   chosen, **Add to library** saves the material in it (PS10.3), saved with the document.
 //! - ✓ assigns the material to the parts (one undoable step); **Remove material** takes it
@@ -21,6 +24,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::text::FontWeight;
+use cadrs_core::appearance::{Appearance, SWATCHES};
 use cadrs_core::commands::{SetMaterialLibraries, SetPartMaterial};
 use cadrs_core::material::{self, LIBRARY_NAME, Material, MaterialLibrary};
 use cadrs_core::{ElementId, PartId};
@@ -28,6 +32,7 @@ use cadrs_sketch::units::{LengthUnit, Units};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
+use cadrs_ui::{ColorSwatch, SwatchSelected};
 use cadrs_ui::{
     FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, NumberField, NumberFieldCommit,
     NumberFieldState, SearchSelect, SearchSelectPick, SearchSelectState, Select, TabStrip,
@@ -55,6 +60,7 @@ impl Plugin for MaterialDialogPlugin {
         .add_observer(on_tab)
         .add_observer(on_pick)
         .add_observer(on_custom_commit)
+        .add_observer(on_appearance)
         .add_observer(on_accept)
         .add_observer(on_cancel)
         .add_observer(on_remove)
@@ -177,6 +183,19 @@ const DROPDOWN: &str = "material";
 
 #[derive(Component)]
 struct MaterialProps;
+
+/// A Custom tab appearance choice: a swatch's index in [`SWATCHES`], or `None` for no appearance.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct AppearanceChoice(Option<usize>);
+
+/// Whether `choice` is the custom material's appearance.
+fn appearance_chosen(choice: AppearanceChoice, a: Option<Appearance>) -> bool {
+    choice.0.map(|i| SWATCHES[i]) == a
+}
+
+fn srgb(a: Appearance) -> Color {
+    Color::srgba_u8(a.rgb[0], a.rgb[1], a.rgb[2], a.alpha)
+}
 
 /// A Custom tab field.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,6 +474,18 @@ fn on_custom_commit(ev: On<NumberFieldCommit>, q: Query<&CustomField>, mut comma
     });
 }
 
+/// A Custom tab swatch (or None) chose the custom material's appearance.
+fn on_appearance(a: On<Activate>, q: Query<&AppearanceChoice>, mut commands: Commands) {
+    let Ok(choice) = q.get(a.entity).copied() else {
+        return;
+    };
+    commands.queue(move |world: &mut World| {
+        if let Some(mut s) = world.get_resource_mut::<MaterialSession>() {
+            s.custom.appearance = choice.0.map(|i| SWATCHES[i]);
+        }
+    });
+}
+
 fn on_accept(
     ev: On<FeatureDialogAccept>,
     q: Query<(), With<MaterialDialog>>,
@@ -567,12 +598,105 @@ fn prop_row(p: &mut ChildSpawner, t: &Theme, i: usize, label: String, value: Str
     });
 }
 
+/// The library material's appearance: its colour, or "None".
+fn appearance_row(p: &mut ChildSpawner, t: &Theme, i: usize, a: Option<Appearance>) {
+    p.spawn((
+        Name::new(format!("material-prop-{i}")),
+        Node {
+            height: Val::Px(22.0),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            border: UiRect::bottom(Val::Px(1.0)),
+            column_gap: Val::Px(8.0),
+            ..default()
+        },
+        BorderColor::all(Color::srgb_u8(0xe4, 0xe4, 0xe4)),
+    ))
+    .with_children(|r| {
+        r.spawn(t.text(
+            tr("render-material-appearance"),
+            11.0,
+            FontWeight::NORMAL,
+            Color::srgb_u8(0x6b, 0x6b, 0x6b),
+        ));
+        match a {
+            Some(a) => {
+                r.spawn((
+                    Name::new("material-appearance-shown"),
+                    Node {
+                        width: Val::Px(28.0),
+                        height: Val::Px(14.0),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                        ..default()
+                    },
+                    BackgroundColor(srgb(a)),
+                    BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.22)),
+                ));
+            }
+            None => {
+                r.spawn(t.text(
+                    tr("common-none"),
+                    12.0,
+                    FontWeight::MEDIUM,
+                    t.tool_foreground,
+                ));
+            }
+        }
+    });
+}
+
+/// The Custom tab's appearance: the swatches, eight to a row, and None.
+fn spawn_appearance_picker(c: &mut ChildSpawner, t: &Theme, s: &MaterialSession) {
+    c.spawn(Node {
+        padding: UiRect::top(Val::Px(6.0)),
+        ..default()
+    })
+    .with_child(t.text(
+        tr("render-material-appearance"),
+        11.0,
+        FontWeight::NORMAL,
+        Color::srgb_u8(0x6b, 0x6b, 0x6b),
+    ));
+    let row = || Node {
+        column_gap: Val::Px(6.0),
+        padding: UiRect::vertical(Val::Px(2.0)),
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    for (r, colours) in SWATCHES.chunks(8).enumerate() {
+        c.spawn(row()).with_children(|x| {
+            for (k, a) in colours.iter().enumerate() {
+                let choice = AppearanceChoice(Some(r * 8 + k));
+                x.spawn((
+                    ColorSwatch::new(format!("material-appearance-{}", r * 8 + k), srgb(*a))
+                        .size(20.0)
+                        .selected(appearance_chosen(choice, s.custom.appearance))
+                        .tooltip(a.hex())
+                        .build(t),
+                    choice,
+                ));
+            }
+        });
+    }
+    c.spawn(row()).with_child((
+        cadrs_ui::Button::new("material-appearance-none")
+            .label(tr("common-none"))
+            .size(ButtonSize::Small)
+            .build(t),
+        AppearanceChoice(None),
+    ));
+}
+
 fn spawn_props(p: &mut ChildSpawner, t: &Theme, s: &MaterialSession, units: &Units) {
     match s.chosen.as_deref().and_then(|n| find(s, n)) {
         Some(m) => {
-            for (i, (l, v)) in property_rows(&m, units).into_iter().enumerate() {
+            let rows = property_rows(&m, units);
+            let n = rows.len();
+            for (i, (l, v)) in rows.into_iter().enumerate() {
                 prop_row(p, t, i, l, v);
             }
+            appearance_row(p, t, n, m.appearance);
         }
         None => {
             p.spawn((
@@ -733,6 +857,7 @@ fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle 
                             *f,
                         ));
                     }
+                    spawn_appearance_picker(c, t, &s);
                     // PS10.3: with one of the document's libraries shown, the material can be
                     // saved in it.
                     if let Some(lib) = s.library.checked_sub(1).and_then(|i| s.libraries.get(i)) {
@@ -781,6 +906,7 @@ fn sync_material_dialog(
     mut q_tabs: Query<(&Name, &mut TabStripState)>,
     q_props: Query<Entity, With<MaterialProps>>,
     mut q_fields: Query<(&CustomField, &mut NumberFieldState)>,
+    mut q_swatches: Query<(&AppearanceChoice, &mut SwatchSelected)>,
     mut last: Local<Option<(usize, Option<String>, Units, usize)>>,
     mut commands: Commands,
 ) {
@@ -862,6 +988,12 @@ fn sync_material_dialog(
         let text = custom_text(&s, *f, &units.0);
         if st.text != text {
             st.text = text;
+        }
+    }
+    for (choice, mut sel) in &mut q_swatches {
+        let want = appearance_chosen(*choice, s.custom.appearance);
+        if sel.0 != want {
+            sel.0 = want;
         }
     }
 }

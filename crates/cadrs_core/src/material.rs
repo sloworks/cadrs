@@ -29,6 +29,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::appearance::Appearance;
+
 /// A named library of custom materials, saved in the document (PS10.3, P3.6).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialLibrary {
@@ -83,6 +85,9 @@ pub struct Material {
     /// The library it came from ([`LIBRARY_NAME`]), `None` for a custom material.
     #[serde(default)]
     pub library: Option<String>,
+    /// The colour a part with this material shows when the part has no appearance of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Appearance>,
 }
 
 impl Material {
@@ -103,6 +108,7 @@ impl Material {
             compressive_yield: None,
             ultimate_compressive: None,
             library: None,
+            appearance: None,
         }
     }
 }
@@ -126,6 +132,8 @@ pub struct LibraryMaterial {
     pub ultimate_compressive_mpa: f64,
     /// Where the values come from.
     pub source: &'static str,
+    /// Close to the real material's colour; clear plastics are see-through.
+    pub appearance: Appearance,
 }
 
 impl LibraryMaterial {
@@ -141,6 +149,7 @@ impl LibraryMaterial {
             compressive_yield: mpa(self.compressive_yield_mpa),
             ultimate_compressive: Some(self.ultimate_compressive_mpa * 1e6),
             library: Some(LIBRARY_NAME.to_string()),
+            appearance: Some(self.appearance),
         }
     }
 }
@@ -157,6 +166,7 @@ const fn m(
         ultimate_compressive_mpa,
     ]: [f64; 4],
     source: &'static str,
+    appearance: Appearance,
 ) -> LibraryMaterial {
     LibraryMaterial {
         name,
@@ -168,6 +178,7 @@ const fn m(
         compressive_yield_mpa,
         ultimate_compressive_mpa,
         source,
+        appearance,
     }
 }
 
@@ -184,6 +195,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.3,
         [43.0, 44.0, 0.0, 0.0],
         "MatWeb: ABS, molded (averages)",
+        Appearance::rgb(232, 226, 208), // natural ivory
     ),
     m(
         "Acetal",
@@ -192,6 +204,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.9,
         [69.0, 69.0, 0.0, 0.0],
         "MatWeb: acetal copolymer (POM), unfilled",
+        Appearance::rgb(240, 240, 236), // natural white
     ),
     m(
         "Acrylic",
@@ -200,6 +213,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         3.2,
         [0.0, 72.0, 0.0, 124.0],
         "MatWeb: PMMA (acrylic), cast",
+        Appearance::rgb(220, 235, 240).with_alpha(90), // clear
     ),
     m(
         "Aluminum - 1060",
@@ -208,6 +222,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         69.0,
         [27.6, 69.0, 0.0, 0.0],
         "ASM: aluminum 1060-O",
+        Appearance::rgb(200, 202, 204), // bright aluminium
     ),
     m(
         "Aluminum - 380",
@@ -216,6 +231,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         71.0,
         [159.0, 324.0, 0.0, 0.0],
         "ASM: aluminum 380.0-F die casting",
+        Appearance::rgb(170, 172, 174), // cast aluminium
     ),
     m(
         "Aluminum - 6061",
@@ -224,6 +240,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         68.9,
         [276.0, 310.0, 0.0, 0.0],
         "ASM: aluminum 6061-T6",
+        Appearance::rgb(192, 194, 197), // aluminium
     ),
     m(
         "Aluminum - 7075",
@@ -232,6 +249,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         71.7,
         [503.0, 572.0, 0.0, 0.0],
         "ASM: aluminum 7075-T6",
+        Appearance::rgb(186, 188, 191), // aluminium
     ),
     m(
         "Brass",
@@ -240,6 +258,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         97.0,
         [124.0, 338.0, 0.0, 0.0],
         "MatWeb: free-cutting brass C36000, annealed",
+        Appearance::rgb(205, 170, 85), // brass yellow
     ),
     m(
         "Bronze",
@@ -248,6 +267,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         100.0,
         [125.0, 240.0, 0.0, 0.0],
         "MatWeb: bearing bronze C93200 (SAE 660), as cast",
+        Appearance::rgb(176, 130, 70), // bronze brown
     ),
     // P3I.8: the sheet metal exercises' (E1, E2) "Carbon steel".
     m(
@@ -257,6 +277,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         205.0,
         [350.0, 420.0, 0.0, 0.0],
         "MatWeb: AISI 1020 steel, cold drawn",
+        Appearance::rgb(120, 122, 125), // dark steel
     ),
     m(
         "Cast Iron",
@@ -265,6 +286,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         110.0,
         [0.0, 293.0, 0.0, 965.0],
         "MatWeb: gray cast iron ASTM A48 class 40",
+        Appearance::rgb(88, 88, 90), // iron grey
     ),
     m(
         "Copper",
@@ -273,6 +295,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         115.0,
         [69.0, 220.0, 0.0, 0.0],
         "MatWeb: copper C11000, annealed",
+        Appearance::rgb(184, 115, 51), // copper
     ),
     m(
         "Nylon 6/6",
@@ -281,6 +304,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.9,
         [0.0, 82.7, 0.0, 0.0],
         "MatWeb: nylon 66, unfilled, dry as molded",
+        Appearance::rgb(236, 230, 214), // natural off-white
     ),
     m(
         "PETG",
@@ -289,6 +313,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.1,
         [50.0, 50.0, 0.0, 0.0],
         "Eastman: Eastar 6763 copolyester (PETG) data sheet; Poisson's ratio typical",
+        Appearance::rgb(215, 235, 230).with_alpha(110), // clear
     ),
     m(
         "PLA",
@@ -297,6 +322,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         3.5,
         [60.0, 65.0, 0.0, 0.0],
         "MatWeb: polylactic acid (PLA), injection molded",
+        Appearance::rgb(238, 236, 224), // natural
     ),
     m(
         "Polycarbonate",
@@ -305,6 +331,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.38,
         [62.0, 65.0, 0.0, 0.0],
         "MatWeb: polycarbonate, unfilled",
+        Appearance::rgb(225, 235, 242).with_alpha(90), // clear
     ),
     m(
         "Polypropylene",
@@ -313,6 +340,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         1.47,
         [32.6, 74.6, 10.0, 0.0],
         "Onshape's library as the course's ex4-step17.png lists it (0.033 lb/in³; moduli and strengths in round MPa), confirmed by ex4-step18.png's funnel mass and inertia",
+        Appearance::rgb(238, 238, 232), // natural milky white
     ),
     m(
         "Stainless Steel - 304",
@@ -321,6 +349,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         193.0,
         [215.0, 505.0, 0.0, 0.0],
         "ASM: AISI type 304, annealed",
+        Appearance::rgb(178, 176, 172), // stainless
     ),
     m(
         "Steel",
@@ -329,6 +358,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         210.0,
         [235.0, 360.0, 0.0, 0.0],
         "EN 1993-1-1 §3.2.6 and Table 3.1 (S235)",
+        Appearance::rgb(140, 142, 145), // steel
     ),
     // P3F.5: the course's simulation beam is steel with E = 200 GPa.
     m(
@@ -338,6 +368,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         200.0,
         [250.0, 400.0, 0.0, 0.0],
         "ASM: ASTM A36 steel, bar (E 200 GPa, ν 0.26, yield 250 MPa, ultimate 400–550 MPa)",
+        Appearance::rgb(140, 142, 145), // steel
     ),
     m(
         "Titanium - Ti-6Al-4V",
@@ -346,6 +377,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         113.8,
         [880.0, 950.0, 970.0, 0.0],
         "ASM: Ti-6Al-4V (grade 5), annealed",
+        Appearance::rgb(150, 145, 138), // titanium
     ),
 ];
 
