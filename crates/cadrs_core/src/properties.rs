@@ -718,7 +718,7 @@ pub fn material(doc: &Document, owner: PropertyOwner) -> Option<Material> {
     }
 }
 
-/// A part's appearance: its own, else its palette colour from `build`.
+/// A part's appearance: its own, else its material's, else its palette colour from `build`.
 pub fn appearance(
     doc: &Document,
     owner: PropertyOwner,
@@ -727,8 +727,9 @@ pub fn appearance(
     let PropertyOwner::Part { element, part } = owner else {
         return None;
     };
-    part_props(doc, element, part)
-        .and_then(|p| p.appearance)
+    let own = part_props(doc, element, part);
+    own.and_then(|p| p.appearance)
+        .or_else(|| own?.material.as_ref()?.appearance)
         .or_else(|| {
             let props = doc
                 .element(element)

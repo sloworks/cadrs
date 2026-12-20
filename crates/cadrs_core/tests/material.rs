@@ -10,9 +10,9 @@
 //! sign (`Lxy = −∫xy dm`).
 #![cfg(feature = "brep")]
 
-use cadrs_core::appearance::{PALETTE, palette, part_appearance};
+use cadrs_core::appearance::{Appearance, PALETTE, SWATCHES, palette, part_appearance};
 use cadrs_core::commands::{
-    AddExtrude, AddFeature, AddSketch, EditSketch, SetExtrude, SetPartMaterial,
+    AddExtrude, AddFeature, AddSketch, EditSketch, SetExtrude, SetPartAppearance, SetPartMaterial,
 };
 use cadrs_core::document::{BooleanOp, Document, ExtrudeFeature};
 use cadrs_core::material::{self, Material};
@@ -328,6 +328,71 @@ fn several_parts_of_different_materials() {
     let r = mass_report(&[a, b, c], &doc.props()).unwrap();
     close(r.volume, 3000.0, 1e-6);
     let _ = e;
+}
+
+/// Every library material has an appearance; the clear plastics are see-through and the rest
+/// opaque.
+#[test]
+fn library_materials_have_appearances() {
+    for m in material::LIBRARY {
+        let a = m.material().appearance.expect(m.name);
+        let clear = ["Acrylic", "PETG", "Polycarbonate"].contains(&m.name);
+        assert_eq!(a.is_opaque(), !clear, "{}", m.name);
+    }
+}
+
+/// A part without an appearance of its own shows its material's; its own (Edit appearance) wins,
+/// and removing the material brings back the palette colour.
+#[test]
+fn a_material_colours_its_part() {
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    let paint = |doc: &mut Doc, a: Option<Appearance>| {
+        let el = doc.el;
+        doc.h
+            .execute(
+                &mut doc.d,
+                &SetPartAppearance {
+                    element: el,
+                    parts: vec![part.id],
+                    appearance: a,
+                },
+            )
+            .unwrap();
+    };
+    let copper = material::library("Copper").unwrap();
+    let copper_look = copper.appearance.unwrap();
+    assert_ne!(copper_look, palette(part.palette));
+    doc.assign(vec![part.id], Some(copper));
+    assert_eq!(part_appearance(&part, &doc.props()), copper_look);
+    let red = SWATCHES[8];
+    assert_ne!(copper_look, red);
+    paint(&mut doc, Some(red));
+    assert_eq!(part_appearance(&part, &doc.props()), red);
+    paint(&mut doc, None);
+    assert_eq!(part_appearance(&part, &doc.props()), copper_look);
+    // A custom material without an appearance leaves the palette colour.
+    doc.assign(vec![part.id], Some(Material::custom("Wood", 600.0)));
+    assert_eq!(part_appearance(&part, &doc.props()), palette(part.palette));
+    // A custom material with one shows it.
+    let teal = SWATCHES[5];
+    let custom = Material {
+        appearance: Some(teal),
+        ..Material::custom("Wood", 600.0)
+    };
+    doc.assign(vec![part.id], Some(custom));
+    assert_eq!(part_appearance(&part, &doc.props()), teal);
+    doc.assign(vec![part.id], None);
+    assert_eq!(part_appearance(&part, &doc.props()), palette(part.palette));
+}
+
+/// A document saved before materials had appearances reads with none.
+#[test]
+fn an_old_material_reads_without_appearance() {
+    let m: Material = serde_json::from_str(r#"{"name":"Steel","density":7850.0}"#).unwrap();
+    assert_eq!(m.appearance, None);
 }
 
 /// PS9.1: parts take the palette's colours in the order they are made, cycling after 8, and

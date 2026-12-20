@@ -4840,6 +4840,8 @@ render-material-search = Search materials
 # { $library } is a material library's name.
 render-material-add-to = Add to { $library }
 render-material-remove = Remove material
+# A material's colour: the part shows it when the part has no appearance of its own.
+render-material-appearance = Appearance
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Choose a Part Studio or an Assembly to render.

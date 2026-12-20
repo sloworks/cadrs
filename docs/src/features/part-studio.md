@@ -92,6 +92,11 @@ instance's Value input a value outside the part's limits is refused, and so is p
 assembly configuration whose row does. Where the part's input has allowed values, the
 assembly's column offers them in a drop-down in each row.
 
+Each material has an appearance, a colour close to the real material's (acrylic, PETG and
+polycarbonate are see-through): a part with the material shows it, unless the part has an appearance of its own (**Edit appearance…** ▸
+**Default** takes that off). A custom material picks its colour, or None, under
+**Appearance** on the dialog's Custom tab.
+
 A part's **Material** and **Appearance** can change with the configuration: right-click the part
 in the Parts list ▸ **Configure** ▸ Material (or Appearance) adds a column to a List. A Material
 cell is picked from the libraries' materials, and the part's mass and BOM row follow it; an
