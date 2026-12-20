@@ -92,6 +92,11 @@ instance's Value input a value outside the part's limits is refused, and so is p
 assembly configuration whose row does. Where the part's input has allowed values, the
 assembly's column offers them in a drop-down in each row.
 
+Each material has an appearance, a colour close to the real material's (acrylic, PETG and
+polycarbonate are see-through): a part with the material shows it, unless the part has an appearance of its own (**Edit appearance…** ▸
+**Default** takes that off). A custom material picks its colour, or None, under
+**Appearance** on the dialog's Custom tab.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a
