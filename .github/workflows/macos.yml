@@ -1,0 +1,98 @@
+name: macOS build
+
+# Builds cadrs for macOS by hand (Actions › macOS build › Run workflow) from the chosen branch, for
+# Apple silicon and Intel, without building the other platforms or releasing anything. The disk
+# images and the zipped cadrs.app of each are the run's artifacts. Signed ad hoc (no Apple
+# Developer ID), so the first launch needs right-click › Open. Tags are left to release.yml.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CADRS_BUILD_COMMIT: ${{ github.sha }}
+  CADRS_BUILD_BRANCH: ${{ github.ref_name }}
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  # Both on Intel runners (about 2.5 hours from a cold cache): on 2026-12-13 GitHub gave this
+  # repository no Apple silicon runner (macos-15, macos-26) within 15 minutes, three times.
+  build:
+    name: Build (macOS, ${{ matrix.arch == 'x86_64' && 'Intel' || 'Apple silicon' }})
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    env:
+      TARGET: ${{ matrix.arch }}-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System packages
+        run: brew install cmake
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc -V
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: macos-${{ matrix.arch }}
+
+      - name: Build
+        run: cargo build --release --locked -p cadrs --target "$TARGET"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.arch }}
+          path: target/${{ env.TARGET }}/release/cadrs
+          if-no-files-found: error
+          retention-days: 1
+
+  # package.sh runs the executable to make the bundle; the Intel one does it for both.
+  package:
+    name: Package (macOS, ${{ matrix.arch == 'x86_64' && 'Intel' || 'Apple silicon' }})
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+
+      - name: Package
+        env:
+          CADRS_BUNDLER: ${{ github.workspace }}/bin-x86_64/cadrs
+        run: |
+          chmod +x bin-*/cadrs
+          tools/release/package.sh macos-${{ matrix.arch }} bin-${{ matrix.arch }}/cadrs
+          file dist/*/cadrs.app/Contents/MacOS/cadrs
+
+      # ditto, not zip: it keeps the bundle's signature and symlinks intact.
+      - name: Zip the app
+        run: |
+          dir="$(find dist -maxdepth 1 -type d -name 'cadrs-v*-macos')"
+          ditto -c -k --keepParent "$dir/cadrs.app" "$dir.app.zip"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cadrs-macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.app.zip
+          if-no-files-found: error
